@@ -9,3 +9,5 @@ out/
 .env.*.local
 
 AGENTS.md
+next-env.d.ts
+*.tsbuildinfo
