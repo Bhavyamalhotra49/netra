@@ -11,3 +11,5 @@ out/
 AGENTS.md
 next-env.d.ts
 *.tsbuildinfo
+
+!public/demo/*.wav

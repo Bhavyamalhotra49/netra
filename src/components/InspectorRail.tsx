@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Check, Loader2 } from "lucide-react";
+import { AlertTriangle, Check, Download, Loader2 } from "lucide-react";
 import { INDIC_LANGUAGES, type IndicLangCode } from "@/lib/sarvam/markup";
 import { INLINE_TAGS, VERIFIED_SPEAKERS } from "@/lib/speakers";
 import type { ClientLintState, SynthesisTelemetry, WavHeaderInfo } from "@/types/studio";
@@ -27,6 +27,7 @@ interface InspectorRailProps {
   isSynthesizing: boolean;
   hasApiKey: boolean;
   onSynthesize: () => void;
+  onExport: (format: "srt" | "vtt" | "json") => void;
 }
 
 export function InspectorRail({
@@ -51,11 +52,19 @@ export function InspectorRail({
   isSynthesizing,
   hasApiKey,
   onSynthesize,
+  onExport,
 }: InspectorRailProps) {
   const deltaMs = wavInfo ? gapMs - wavInfo.durationMs : null;
   const paceWarning = pace > 1.2 && /<whisper>/i.test(adText);
   const selectedPersona = VERIFIED_SPEAKERS.find((s) => s.id === speaker);
   const localeMismatch = selectedPersona && selectedPersona.languageCode !== languageCode;
+
+  const reqDisplay =
+    telemetry.source === "live"
+      ? telemetry.requestId ?? "not returned"
+      : telemetry.source === "cache"
+        ? "cached stem"
+        : "—";
 
   const handleTagClick = (kind: "wrap" | "insert", value: string) => {
     if (kind === "wrap") {
@@ -107,7 +116,6 @@ export function InspectorRail({
             ))}
           </div>
 
-          {/* Quiet Mayura translation row */}
           <div className="flex items-center gap-1.5 pt-1">
             <select
               aria-label="Target language"
@@ -174,7 +182,7 @@ export function InspectorRail({
             </select>
             {localeMismatch && (
               <span className="font-mono text-[10px] text-ink-faint leading-snug">
-                Script is {languageCode}; speaker preset is {selectedPersona.languageCode}. Verify accent before export.
+                Script is {languageCode}; speaker preset is {selectedPersona.languageCode}. Check accent before export.
               </span>
             )}
           </div>
@@ -267,18 +275,36 @@ export function InspectorRail({
             </div>
             <div className="flex justify-between px-2.5 py-1.5">
               <dt className="text-ink-faint">Warnings</dt>
-              <dd className="text-ink">{JSON.stringify(telemetry.warnings)}</dd>
+              <dd className="text-ink">{telemetry.source === "none" ? "—" : JSON.stringify(telemetry.warnings)}</dd>
             </div>
             <div className="flex justify-between gap-3 px-2.5 py-1.5">
               <dt className="text-ink-faint shrink-0">Request ID</dt>
-              <dd
-                className="text-ink-muted truncate"
-                title={telemetry.requestId ?? "No live request yet"}
-              >
-                {telemetry.requestId ?? "cached stem"}
+              <dd className="text-ink-muted truncate" title={telemetry.requestId ?? reqDisplay}>
+                {reqDisplay}
               </dd>
             </div>
           </dl>
+        </section>
+
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-faint">
+              Export Sidecar
+            </span>
+            <Download className="w-3 h-3 text-ink-faint" />
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(["srt", "vtt", "json"] as const).map((fmt) => (
+              <button
+                key={fmt}
+                type="button"
+                onClick={() => onExport(fmt)}
+                className="py-1.5 font-mono text-[10.5px] uppercase tracking-[0.04em] bg-raised border border-line text-ink-muted hover:text-ink hover:border-line-strong rounded-[3px] cursor-pointer"
+              >
+                .{fmt}
+              </button>
+            ))}
+          </div>
         </section>
       </div>
 

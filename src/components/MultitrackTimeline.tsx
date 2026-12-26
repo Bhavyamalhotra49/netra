@@ -39,17 +39,18 @@ export function MultitrackTimeline({
   const adCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const actorCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const hasActorAudio = actorDurationMs > 0 && actorPeaks.length > 0;
   const deltaMs = gapMs - adDurationMs;
-  const isOverflow = deltaMs < 0;
-  const effectiveActorMs = actorDurationMs > 0 ? actorDurationMs : 2320;
-  const timelineMaxMs = Math.max(10000, gapMs + effectiveActorMs + 800, adDurationMs + 800);
+  const isOverflow = adDurationMs > 0 && deltaMs < 0;
+  const slotActorMs = actorDurationMs > 0 ? actorDurationMs : 2200;
+  const timelineMaxMs = Math.max(10000, gapMs + slotActorMs + 800, adDurationMs + 800);
 
   const gapPct = Math.min(100, (gapMs / timelineMaxMs) * 100);
   const adWidthPct = Math.min(100, (adDurationMs / timelineMaxMs) * 100);
-  const actorWidthPct = Math.min(100 - gapPct, (effectiveActorMs / timelineMaxMs) * 100);
+  const actorWidthPct = Math.min(100 - gapPct, (slotActorMs / timelineMaxMs) * 100);
   const playheadPct = Math.min(100, Math.max(0, (elapsedMs / timelineMaxMs) * 100));
   const actorColliding = isPlaying && elapsedMs >= gapMs && isOverflow && elapsedMs <= adDurationMs;
-  const actorClean = isPlaying && elapsedMs >= gapMs && !isOverflow;
+  const actorClean = isPlaying && elapsedMs >= gapMs && !isOverflow && adDurationMs > 0;
 
   useEffect(() => {
     const canvas = adCanvasRef.current;
@@ -67,19 +68,18 @@ export function MultitrackTimeline({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const bars = adPeaks.length ? adPeaks : Array.from({ length: 120 }, (_, i) => 0.14 + Math.abs(Math.sin(i * 0.25)) * 0.2);
-    const step = w / bars.length;
+    if (!adPeaks.length) return;
+    const step = w / adPeaks.length;
     const barW = Math.max(1.2, step * 0.56);
     const mid = h / 2;
 
-    bars.forEach((amp, idx) => {
-      const x = idx * step;
-      const barMs = (idx / bars.length) * adDurationMs;
+    adPeaks.forEach((amp, idx) => {
+      const barMs = (idx / adPeaks.length) * adDurationMs;
       const pastGap = isOverflow && barMs > gapMs;
       const bh = Math.max(2, amp * h * 0.78);
       ctx.fillStyle = pastGap ? "#e05a5a" : "#d99b26";
       ctx.globalAlpha = pastGap ? 0.92 : 0.78;
-      ctx.fillRect(x, mid - bh / 2, barW, bh);
+      ctx.fillRect(idx * step, mid - bh / 2, barW, bh);
     });
     ctx.globalAlpha = 1;
   }, [adPeaks, adDurationMs, gapMs, isOverflow]);
@@ -100,19 +100,19 @@ export function MultitrackTimeline({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const bars = actorPeaks.length ? actorPeaks : Array.from({ length: 48 }, (_, i) => 0.18 + Math.abs(Math.sin(i * 0.48)) * 0.34);
-    const step = w / bars.length;
+    if (!hasActorAudio) return;
+    const step = w / actorPeaks.length;
     const barW = Math.max(1.2, step * 0.58);
     const mid = h / 2;
 
-    bars.forEach((amp, idx) => {
+    actorPeaks.forEach((amp, idx) => {
       const bh = Math.max(2, amp * h * 0.72);
       ctx.fillStyle = actorColliding ? "#ffffff" : actorClean ? "#34d399" : "#9898a2";
-      ctx.globalAlpha = actorColliding ? 0.9 : 0.55;
+      ctx.globalAlpha = actorColliding ? 0.9 : 0.58;
       ctx.fillRect(idx * step, mid - bh / 2, barW, bh);
     });
     ctx.globalAlpha = 1;
-  }, [actorPeaks, actorColliding, actorClean]);
+  }, [hasActorAudio, actorPeaks, actorColliding, actorClean]);
 
   const handlePointerSeek = (clientX: number) => {
     const el = laneRef.current;
@@ -142,7 +142,7 @@ export function MultitrackTimeline({
             type="button"
             disabled={isTightening}
             onClick={onTightenCopy}
-            className="px-2.5 py-1 text-[11px] font-mono rounded-[3px] border border-pass/45 bg-pass/10 text-pass hover:bg-pass/18 disabled:opacity-50 disabled:cursor-wait inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-2.5 py-1 text-[11px] font-mono rounded-[3px] border border-pass/45 bg-pass/10 text-pass hover:bg-pass/20 disabled:opacity-50 disabled:cursor-wait inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             {isTightening && <Loader2 className="w-3 h-3 animate-spin" />}
             {isTightening ? "Tightening..." : "Tighten Copy · 1.00×"}
@@ -151,7 +151,7 @@ export function MultitrackTimeline({
             <button
               type="button"
               onClick={onApplyAutoPace}
-              className="px-2.5 py-1 text-[11px] font-mono rounded-[3px] border border-tally/45 bg-tally/10 text-tally hover:bg-tally/18 transition-colors cursor-pointer"
+              className="px-2.5 py-1 text-[11px] font-mono rounded-[3px] border border-tally/45 bg-tally/10 text-tally hover:bg-tally/20 transition-colors cursor-pointer"
               title="Adjusts synthesis pace; values above 1.20x can compress whispered pauses"
             >
               Auto-Pace · {recommendedPace.toFixed(2)}×
@@ -199,10 +199,7 @@ export function MultitrackTimeline({
           </div>
 
           <div className="relative h-[44px] bg-well border border-line rounded-[2px] overflow-hidden">
-            <div
-              className="absolute inset-y-0 left-0 bg-pass/[0.04]"
-              style={{ width: `${gapPct}%` }}
-            />
+            <div className="absolute inset-y-0 left-0 bg-pass/[0.04]" style={{ width: `${gapPct}%` }} />
             {adDurationMs > 0 ? (
               <div
                 className={`absolute inset-y-[3px] left-0 rounded-[2px] border overflow-hidden ${
@@ -211,13 +208,13 @@ export function MultitrackTimeline({
                 style={{ width: `${adWidthPct}%` }}
               >
                 <canvas ref={adCanvasRef} className="w-full h-full block" />
-                <span className="absolute top-0.5 left-1.5 font-mono text-[9px] text-ink/90 pointer-events-none tabular-nums">
+                <span className="absolute top-1 left-1.5 px-1.5 py-[1px] rounded-[2px] bg-well/85 font-mono text-[9px] text-ink pointer-events-none tabular-nums">
                   {adDurationMs} ms{isOverflow ? ` (+${Math.abs(deltaMs)} ms overrun)` : ""}
                 </span>
               </div>
             ) : (
               <div className="h-full flex items-center pl-3 font-mono text-[10px] text-ink-faint">
-                No audio synthesized for this cue yet — click Synthesize Beat
+                No audio yet — run Synthesize Beat or npm run stems
               </div>
             )}
           </div>
@@ -228,26 +225,32 @@ export function MultitrackTimeline({
                 actorColliding
                   ? "border-fail bg-fail/45"
                   : actorClean
-                    ? "border-pass bg-pass/18"
-                    : "border-line-strong hatch-locked"
+                    ? "border-pass bg-pass/15"
+                    : hasActorAudio
+                      ? "border-line-strong hatch-locked"
+                      : "border-line border-dashed bg-transparent"
               }`}
               style={{ left: `${gapPct}%`, width: `${actorWidthPct}%` }}
             >
               <canvas ref={actorCanvasRef} className="w-full h-full block" />
               <span
-                className={`absolute top-0.5 left-1.5 font-mono text-[9px] pointer-events-none whitespace-nowrap ${
+                className={`absolute top-1 left-1.5 px-1.5 py-[1px] rounded-[2px] font-mono text-[9px] pointer-events-none whitespace-nowrap ${
                   actorColliding
-                    ? "text-white font-semibold"
+                    ? "bg-fail/90 text-white font-semibold"
                     : actorClean
-                      ? "text-pass"
-                      : "text-ink-muted"
+                      ? "bg-well/85 text-pass"
+                      : "bg-well/85 text-ink-muted"
                 }`}
               >
                 {actorColliding
                   ? "COLLISION · TALKING OVER ACTOR"
                   : actorClean
-                    ? "CLEAN ENTRY"
-                    : `${scene.actorName} · protected`}
+                    ? hasActorAudio
+                      ? `${scene.actorName} · clean entry`
+                      : "Clean slot"
+                    : hasActorAudio
+                      ? `${scene.actorName} · protected`
+                      : `${scene.actorName} · slot reserved`}
               </span>
             </div>
           </div>

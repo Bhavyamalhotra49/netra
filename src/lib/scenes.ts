@@ -31,7 +31,7 @@ export const SCENE_CUES: CueScene[] = [
     actorName: "Doctor",
     actorCaption: "लाइटें फिर चली गईं... जनरेटर चेक करो।",
     ambienceLabel: "fluorescent buzz",
-    hasLocalAudio: false,
+    hasLocalAudio: true,
   },
   {
     id: "rooftop-dawn",
@@ -47,6 +47,8 @@ export const SCENE_CUES: CueScene[] = [
     actorName: "Aarav",
     actorCaption: "Did you actually leave the keys inside?",
     ambienceLabel: "light monsoon rain",
-    hasLocalAudio: false,
+    hasLocalAudio: true,
   },
 ];
+
+export const SCENE_ID_SET = new Set(SCENE_CUES.map((c) => c.id));

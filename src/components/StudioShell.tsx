@@ -5,6 +5,7 @@ import { Check, Pause, Play, RotateCcw, VolumeX, X } from "lucide-react";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
 import { StageMonitor } from "@/components/StageMonitor";
+import { buildComplianceReceipt, buildSrt, buildVtt, downloadTextFile } from "@/lib/export";
 import { type IndicLangCode } from "@/lib/sarvam/markup";
 import { SCENE_CUES } from "@/lib/scenes";
 import {
@@ -22,6 +23,25 @@ const MODES: { id: ViewMode; label: string; key: string }[] = [
   { id: "sdh", label: "SDH Mute", key: "3" },
   { id: "theater", label: "Theater", key: "4" },
 ];
+
+// Try static /demo/* CDN files first so Vercel doesn't need fs tracing; fall back to local out/ route.
+async function fetchStemBuffer(sceneId: string, track: "ad" | "actor"): Promise<ArrayBuffer | null> {
+  const urls = [`/demo/${sceneId}-${track}.wav`];
+  if (sceneId === "varanasi-station") {
+    urls.push(track === "ad" ? "/demo/ad-overflow.wav" : "/demo/actor-line.wav");
+  }
+  urls.push(`/api/demo-wav?scene=${encodeURIComponent(sceneId)}&track=${track}`);
+
+  for (const url of urls) {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.ok) return await r.arrayBuffer();
+    } catch {
+      // fall through to next candidate
+    }
+  }
+  return null;
+}
 
 export function StudioShell() {
   const [activeSceneId, setActiveSceneId] = useState(SCENE_CUES[0].id);
@@ -42,7 +62,7 @@ export function StudioShell() {
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [isTightening, setIsTightening] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
-  const [statusMessage, setStatusMessage] = useState("Checking local preview stems...");
+  const [statusMessage, setStatusMessage] = useState("Loading preview stems...");
   const [isError, setIsError] = useState(false);
 
   const [wavInfo, setWavInfo] = useState<WavHeaderInfo | null>(null);
@@ -68,10 +88,11 @@ export function StudioShell() {
   const startOffsetRef = useRef(0);
   const startCtxTimeRef = useRef(0);
   const rafRef = useRef(0);
+  const loadSeqRef = useRef(0);
 
   const lint = useMemo(() => lintBeatClient(adText), [adText]);
   const adDurationMs = wavInfo?.durationMs ?? 0;
-  const totalMs = Math.max(adDurationMs, gapMs + (actorDurationMs || 2320));
+  const totalMs = Math.max(adDurationMs, gapMs + (actorDurationMs || 2200));
   const deltaMs = adDurationMs > 0 ? gapMs - adDurationMs : 0;
   const fits = adDurationMs === 0 || deltaMs >= 0;
   const recommendedPace =
@@ -93,7 +114,7 @@ export function StudioShell() {
         try {
           ref.current.stop();
         } catch {
-          // Source already ended
+          // already stopped
         }
         ref.current = null;
       }
@@ -108,6 +129,70 @@ export function StudioShell() {
     setElapsedMs(0);
   }, [stopSources]);
 
+  const loadSceneStems = useCallback(
+    async (sceneId: string, apiAvailable: boolean) => {
+      const seq = ++loadSeqRef.current;
+      adBufferRef.current = null;
+      actorBufferRef.current = null;
+      setAdPeaks([]);
+      setActorPeaks([]);
+      setWavInfo(null);
+      setActorDurationMs(0);
+      setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "none" });
+      setIsError(false);
+
+      const [adBytes, actorBytes] = await Promise.all([
+        fetchStemBuffer(sceneId, "ad"),
+        fetchStemBuffer(sceneId, "actor"),
+      ]);
+      if (seq !== loadSeqRef.current) return;
+
+      const ctx = ensureAudioCtx();
+      let loadedAd = false;
+      let loadedActor = false;
+
+      if (adBytes) {
+        try {
+          const hdr = parseWavHeader(adBytes.slice(0));
+          // decodeAudioData detaches its input buffer, so copy first
+          const decoded = await ctx.decodeAudioData(adBytes.slice(0));
+          if (seq !== loadSeqRef.current) return;
+          adBufferRef.current = decoded;
+          setAdPeaks(extractPeaks(decoded, 128));
+          setWavInfo(hdr);
+          setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "cache" });
+          loadedAd = true;
+        } catch {
+          // corrupted stem falls back to empty state
+        }
+      }
+
+      if (actorBytes) {
+        try {
+          const decoded = await ctx.decodeAudioData(actorBytes.slice(0));
+          if (seq !== loadSeqRef.current) return;
+          actorBufferRef.current = decoded;
+          setActorPeaks(extractPeaks(decoded, 52));
+          setActorDurationMs(Math.round(decoded.duration * 1000));
+          loadedActor = true;
+        } catch {
+          // leave actor slot empty
+        }
+      }
+
+      if (loadedAd && loadedActor) {
+        setStatusMessage("Loaded cached stems (0 credits spent).");
+      } else if (loadedAd) {
+        setStatusMessage("Loaded AD stem (no actor stem yet).");
+      } else if (apiAvailable) {
+        setStatusMessage("No stem cached — click Synthesize Beat or run npm run stems.");
+      } else {
+        setStatusMessage("Add SARVAM_API_KEY in .env.local to synthesize.");
+      }
+    },
+    [ensureAudioCtx]
+  );
+
   const startFrom = useCallback(
     async (offsetMs: number) => {
       stopSources();
@@ -118,7 +203,7 @@ export function StudioShell() {
       const actorBuf = actorBufferRef.current;
       if (!adBuf && !actorBuf) {
         setIsError(true);
-        setStatusMessage("No audio loaded yet — click Synthesize Beat.");
+        setStatusMessage("No audio loaded — click Synthesize Beat.");
         return;
       }
 
@@ -163,7 +248,7 @@ export function StudioShell() {
         adSourceRef.current = src;
       }
 
-      if (actorBuf && scene.hasLocalAudio) {
+      if (actorBuf) {
         const actorStartMs = gapMs;
         const actorEndMs = actorStartMs + actorBuf.duration * 1000;
         if (clampedOffset < actorEndMs) {
@@ -196,7 +281,7 @@ export function StudioShell() {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [ensureAudioCtx, gapMs, mode, scene.hasLocalAudio, stopSources, totalMs]
+    [ensureAudioCtx, gapMs, mode, stopSources, totalMs]
   );
 
   const togglePlay = useCallback(() => {
@@ -225,67 +310,24 @@ export function StudioShell() {
   useEffect(() => {
     let active = true;
     async function boot() {
+      let apiAvailable = false;
       try {
-        const healthRes = await fetch("/api/health", { cache: "no-store" });
-        const health = (await healthRes.json()) as {
-          hasApiKey: boolean;
-          hasLocalAdWav: boolean;
-          hasLocalActorWav: boolean;
-        };
-        if (!active) return;
-        setHasApiKey(health.hasApiKey);
-
-        const ctx = ensureAudioCtx();
-        if (health.hasLocalAdWav) {
-          const r = await fetch("/api/demo-wav?track=ad", { cache: "no-store" });
-          if (r.ok && active) {
-            const ab = await r.arrayBuffer();
-            const hdr = parseWavHeader(ab.slice(0));
-            const decoded = await ctx.decodeAudioData(ab.slice(0));
-            if (active) {
-              adBufferRef.current = decoded;
-              setAdPeaks(extractPeaks(decoded, 128));
-              setWavInfo(hdr);
-              setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "cache" });
-            }
-          }
-        }
-        if (health.hasLocalActorWav) {
-          const r = await fetch("/api/demo-wav?track=actor", { cache: "no-store" });
-          if (r.ok && active) {
-            const ab = await r.arrayBuffer();
-            const decoded = await ctx.decodeAudioData(ab.slice(0));
-            if (active) {
-              actorBufferRef.current = decoded;
-              setActorPeaks(extractPeaks(decoded, 52));
-              setActorDurationMs(Math.round(decoded.duration * 1000));
-            }
-          }
-        }
-
-        if (active) {
-          setIsError(false);
-          setStatusMessage(
-            health.hasLocalAdWav
-              ? "Loaded preview stems (0 credits spent)."
-              : health.hasApiKey
-                ? "Ready — click Synthesize Beat."
-                : "Add SARVAM_API_KEY in .env.local to synthesize."
-          );
-        }
+        const r = await fetch("/api/health", { cache: "no-store" });
+        const health = (await r.json()) as { hasApiKey: boolean };
+        apiAvailable = Boolean(health.hasApiKey);
       } catch {
-        if (active) {
-          setIsError(true);
-          setStatusMessage("Unable to initialize preview state.");
-        }
+        apiAvailable = false;
       }
+      if (!active) return;
+      setHasApiKey(apiAvailable);
+      await loadSceneStems(SCENE_CUES[0].id, apiAvailable);
     }
     void boot();
     return () => {
       active = false;
       stopSources();
     };
-  }, [ensureAudioCtx, stopSources]);
+  }, [loadSceneStems, stopSources]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -316,28 +358,7 @@ export function StudioShell() {
     setTargetLang(next.languageCode === "hi-IN" ? "en-IN" : "hi-IN");
     setGapMs(next.gapMs);
     setPace(1.0);
-    if (!next.hasLocalAudio) {
-      adBufferRef.current = null;
-      setAdPeaks([]);
-      setWavInfo(null);
-      setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "none" });
-      setStatusMessage("Cue ready — click Synthesize Beat to generate audio.");
-      setIsError(false);
-    } else {
-      void (async () => {
-        const r = await fetch("/api/demo-wav?track=ad", { cache: "no-store" });
-        if (!r.ok) return;
-        const ab = await r.arrayBuffer();
-        const hdr = parseWavHeader(ab.slice(0));
-        const decoded = await ensureAudioCtx().decodeAudioData(ab.slice(0));
-        adBufferRef.current = decoded;
-        setAdPeaks(extractPeaks(decoded, 128));
-        setWavInfo(hdr);
-        setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "cache" });
-        setStatusMessage("Loaded preview stems (0 credits spent).");
-        setIsError(false);
-      })();
-    }
+    void loadSceneStems(next.id, hasApiKey);
   };
 
   const handleTighten = async () => {
@@ -466,6 +487,31 @@ export function StudioShell() {
     }
   };
 
+  const handleExport = (format: "srt" | "vtt" | "json") => {
+    const payload = {
+      scene,
+      adText,
+      languageCode,
+      speaker,
+      pace,
+      gapMs,
+      wavInfo,
+      actorDurationMs,
+      lint,
+      telemetry,
+    };
+    const base = `netra-${scene.id}-${languageCode.toLowerCase()}`;
+    if (format === "srt") {
+      downloadTextFile(`${base}.srt`, buildSrt(payload), "text/plain;charset=utf-8");
+    } else if (format === "vtt") {
+      downloadTextFile(`${base}.vtt`, buildVtt(payload), "text/vtt;charset=utf-8");
+    } else {
+      downloadTextFile(`${base}.receipt.json`, buildComplianceReceipt(payload), "application/json");
+    }
+    setIsError(false);
+    setStatusMessage(`Exported ${base}.${format === "json" ? "receipt.json" : format}`);
+  };
+
   const complianceChecks = [
     { label: "§2(v) Silence-gap fit", pass: adDurationMs > 0 ? fits : null },
     { label: "§3.2(i) Non-speech cues", pass: lint.hasNonSpeechCue },
@@ -516,7 +562,7 @@ export function StudioShell() {
             Powered by Sarvam AI
           </span>
           <span className="font-mono text-[10px] tracking-[0.06em] px-2 py-0.5 border border-line rounded-[2px] bg-well text-ink-muted tabular-nums">
-            {hasApiKey ? "API READY" : "NO KEY"}
+            {hasApiKey ? "API READY" : "DEMO STEMS"}
           </span>
         </div>
       </header>
@@ -578,10 +624,8 @@ export function StudioShell() {
             </section>
           </div>
 
-          <div className="px-4 py-3 border-t border-line font-mono text-[9.5px] text-ink-faint leading-relaxed">
-            Keys: <span className="text-ink-muted">Space</span> play ·{" "}
-            <span className="text-ink-muted">R</span> zero ·{" "}
-            <span className="text-ink-muted">1–4</span> mode
+          <div className="px-4 py-3 pb-10 lg:pb-3 border-t border-line font-mono text-[9.5px] text-ink-faint leading-relaxed">
+            Preview master only. Check final stems on studio monitors before release.
           </div>
         </aside>
 
@@ -600,11 +644,11 @@ export function StudioShell() {
           />
 
           <div className="h-[42px] shrink-0 bg-panel px-4 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
                 onClick={togglePlay}
-                className="h-[26px] px-3 rounded-[3px] bg-ink text-[#09090a] font-medium text-[12px] flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+                className="h-[26px] px-3 rounded-[3px] bg-ink text-[#09090a] font-medium text-[12px] flex items-center gap-1.5 hover:opacity-90 cursor-pointer shrink-0"
               >
                 {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
                 {isPlaying ? "Pause" : "Play"}
@@ -612,28 +656,31 @@ export function StudioShell() {
               <button
                 type="button"
                 onClick={resetPlayback}
-                className="h-[26px] w-[26px] rounded-[3px] bg-raised border border-line text-ink-muted hover:text-ink hover:border-line-strong flex items-center justify-center cursor-pointer"
+                className="h-[26px] w-[26px] rounded-[3px] bg-raised border border-line text-ink-muted hover:text-ink hover:border-line-strong flex items-center justify-center cursor-pointer shrink-0"
                 aria-label="Return to zero"
               >
                 <RotateCcw className="w-3 h-3" />
               </button>
-              <span className="ml-2 font-mono text-[11px] text-ink-muted tabular-nums">
+              <span className="ml-2 font-mono text-[11px] text-ink-muted tabular-nums shrink-0">
                 {formatTimecode(elapsedMs)}
               </span>
+              <span className="hidden xl:inline ml-2 pl-2 border-l border-line font-mono text-[9.5px] text-ink-faint whitespace-nowrap">
+                Space play · R zero · 1–4 mode
+              </span>
               {mode === "sdh" && (
-                <span className="inline-flex items-center gap-1 ml-1 font-mono text-[10px] text-ink-faint border border-line px-1.5 py-0.5 rounded-[2px]">
+                <span className="inline-flex items-center gap-1 ml-1 font-mono text-[10px] text-ink-faint border border-line px-1.5 py-0.5 rounded-[2px] shrink-0">
                   <VolumeX className="w-3 h-3" /> MUTED
                 </span>
               )}
             </div>
 
             <div
-              className={`font-mono text-[10.5px] font-medium px-2.5 py-0.5 rounded-[2px] border tabular-nums ${
+              className={`font-mono text-[10.5px] font-medium px-2.5 py-0.5 rounded-[2px] border tabular-nums shrink-0 ${
                 adDurationMs === 0
                   ? "border-line text-ink-faint bg-well"
                   : fits
                     ? "border-pass/45 text-pass bg-pass/10"
-                    : "border-fail/55 text-fail bg-fail/12"
+                    : "border-fail/55 text-fail bg-fail/15"
               }`}
             >
               {adDurationMs === 0
@@ -691,6 +738,7 @@ export function StudioShell() {
           isSynthesizing={isSynthesizing}
           hasApiKey={hasApiKey}
           onSynthesize={() => void handleSynthesize()}
+          onExport={handleExport}
         />
       </div>
     </div>

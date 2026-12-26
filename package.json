@@ -13,7 +13,9 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node --test",
-    "verify": "node scripts/verify-checkpoint2.mjs"
+    "verify": "node scripts/verify-checkpoint2.mjs",
+    "stems": "node scripts/gen-scene-stems.mjs",
+    "audit": "node scripts/audit-tts.mjs"
   },
   "license": "MIT",
   "dependencies": {
