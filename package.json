@@ -1,0 +1,15 @@
+{
+  "name": "sarvam-indic-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency Node.js WAV duration checker and expressive TTS preflight linter",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "verify": "node scripts/verify-checkpoint2.mjs"
+  },
+  "license": "MIT"
+}
