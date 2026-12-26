@@ -1,0 +1,9 @@
+node_modules/
+.next/
+dist/
+out/
+*.wav
+*.mp3
+.env
+.env.local
+.env.*.local
