@@ -1,12 +1,18 @@
 "use client";
 
 import { AlertTriangle, Check, Loader2 } from "lucide-react";
+import { INDIC_LANGUAGES, type IndicLangCode } from "@/lib/sarvam/markup";
 import { INLINE_TAGS, VERIFIED_SPEAKERS } from "@/lib/speakers";
 import type { ClientLintState, SynthesisTelemetry, WavHeaderInfo } from "@/types/studio";
 
 interface InspectorRailProps {
   adText: string;
   onChangeText: (val: string) => void;
+  languageCode: IndicLangCode;
+  targetLang: IndicLangCode;
+  onChangeTargetLang: (lang: IndicLangCode) => void;
+  isTranslating: boolean;
+  onTranslate: () => void;
   speaker: string;
   onChangeSpeaker: (speakerId: string, lang: "hi-IN" | "en-IN") => void;
   gapMs: number;
@@ -26,6 +32,11 @@ interface InspectorRailProps {
 export function InspectorRail({
   adText,
   onChangeText,
+  languageCode,
+  targetLang,
+  onChangeTargetLang,
+  isTranslating,
+  onTranslate,
   speaker,
   onChangeSpeaker,
   gapMs,
@@ -43,6 +54,8 @@ export function InspectorRail({
 }: InspectorRailProps) {
   const deltaMs = wavInfo ? gapMs - wavInfo.durationMs : null;
   const paceWarning = pace > 1.2 && /<whisper>/i.test(adText);
+  const selectedPersona = VERIFIED_SPEAKERS.find((s) => s.id === speaker);
+  const localeMismatch = selectedPersona && selectedPersona.languageCode !== languageCode;
 
   const handleTagClick = (kind: "wrap" | "insert", value: string) => {
     if (kind === "wrap") {
@@ -58,11 +71,10 @@ export function InspectorRail({
   return (
     <aside className="bg-panel border-t lg:border-t-0 lg:border-l border-line flex flex-col justify-between overflow-y-auto">
       <div className="p-4 flex flex-col gap-5">
-        {/* Script editor */}
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-faint">
-              Beat Script
+              Beat Script · {languageCode}
             </span>
             <span
               className={`font-mono text-[10.5px] tabular-nums ${
@@ -95,6 +107,31 @@ export function InspectorRail({
             ))}
           </div>
 
+          {/* Quiet Mayura translation row */}
+          <div className="flex items-center gap-1.5 pt-1">
+            <select
+              aria-label="Target language"
+              value={targetLang}
+              onChange={(e) => onChangeTargetLang(e.target.value as IndicLangCode)}
+              className="flex-1 min-w-0 bg-well text-ink-muted border border-line focus:border-tally/70 focus:outline-none rounded-[3px] px-2 py-1 font-mono text-[10.5px]"
+            >
+              {INDIC_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!hasApiKey || isTranslating || targetLang === languageCode || !adText.trim()}
+              onClick={onTranslate}
+              className="px-2.5 py-1 font-mono text-[10.5px] bg-raised border border-line text-ink hover:border-line-strong disabled:opacity-45 disabled:cursor-not-allowed rounded-[3px] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              {isTranslating && <Loader2 className="w-3 h-3 animate-spin" />}
+              Translate
+            </button>
+          </div>
+
           <div className="flex items-start gap-1.5 font-mono text-[10.5px]">
             {lint.valid ? (
               <>
@@ -112,7 +149,6 @@ export function InspectorRail({
 
         <div className="h-px bg-line" />
 
-        {/* Voice + Timing */}
         <section className="flex flex-col gap-3.5">
           <div className="flex flex-col gap-1.5">
             <label
@@ -136,6 +172,11 @@ export function InspectorRail({
                 </option>
               ))}
             </select>
+            {localeMismatch && (
+              <span className="font-mono text-[10px] text-ink-faint leading-snug">
+                Script is {languageCode}; speaker preset is {selectedPersona.languageCode}. Verify accent before export.
+              </span>
+            )}
           </div>
 
           <div className="flex flex-col gap-1">
@@ -176,7 +217,6 @@ export function InspectorRail({
           </div>
         </section>
 
-        {/* Action */}
         <section className="flex flex-col gap-2">
           <button
             type="button"
@@ -194,7 +234,6 @@ export function InspectorRail({
 
         <div className="h-px bg-line" />
 
-        {/* Telemetry table */}
         <section className="flex flex-col gap-2">
           <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-ink-faint">
             Telemetry
@@ -243,9 +282,8 @@ export function InspectorRail({
         </section>
       </div>
 
-      {/* Disclosure footer */}
       <div className="px-4 py-3 border-t border-line font-sans text-[10.5px] leading-relaxed text-ink-faint">
-        Synthesized speech is AI-generated using Sarvam&apos;s latest TTS model. Stateless server route — no audio stored.
+        Synthesized speech is AI-generated using Sarvam&apos;s latest TTS model. Stateless server routes — no audio stored.
       </div>
     </aside>
   );

@@ -7,23 +7,28 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
   const track = request.nextUrl.searchParams.get("track");
+  const publicDemo = path.resolve(process.cwd(), "public", "demo");
   const outDir = path.resolve(process.cwd(), "out");
 
-  let targetPath: string | null = null;
+  let candidates: string[];
   if (track === "ad") {
-    const backup = path.join(outDir, "checkpoint2-overflow-backup.wav");
-    const latest = path.join(outDir, "checkpoint2-hi.wav");
-    if (fs.existsSync(backup)) targetPath = backup;
-    else if (fs.existsSync(latest)) targetPath = latest;
+    candidates = [
+      path.join(publicDemo, "ad-overflow.wav"),
+      path.join(outDir, "checkpoint2-overflow-backup.wav"),
+      path.join(outDir, "checkpoint2-hi.wav"),
+    ];
   } else if (track === "actor") {
-    const actor = path.join(outDir, "actor-line-hi.wav");
-    if (fs.existsSync(actor)) targetPath = actor;
+    candidates = [
+      path.join(publicDemo, "actor-line.wav"),
+      path.join(outDir, "actor-line-hi.wav"),
+    ];
   } else {
     return NextResponse.json({ error: "Invalid track parameter" }, { status: 400 });
   }
 
+  const targetPath = candidates.find((p) => fs.existsSync(p));
   if (!targetPath) {
-    return NextResponse.json({ error: "Local preview stem not present" }, { status: 404 });
+    return NextResponse.json({ error: "Preview stem not present" }, { status: 404 });
   }
 
   const buffer = fs.readFileSync(targetPath);

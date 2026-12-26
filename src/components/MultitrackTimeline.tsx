@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { Loader2 } from "lucide-react";
 import type { CueScene } from "@/types/studio";
 
 interface MultitrackTimelineProps {
@@ -12,6 +13,7 @@ interface MultitrackTimelineProps {
   actorPeaks: number[];
   elapsedMs: number;
   isPlaying: boolean;
+  isTightening: boolean;
   recommendedPace: number;
   onSeek: (ms: number) => void;
   onTightenCopy: () => void;
@@ -27,6 +29,7 @@ export function MultitrackTimeline({
   actorPeaks,
   elapsedMs,
   isPlaying,
+  isTightening,
   recommendedPace,
   onSeek,
   onTightenCopy,
@@ -48,7 +51,6 @@ export function MultitrackTimeline({
   const actorColliding = isPlaying && elapsedMs >= gapMs && isOverflow && elapsedMs <= adDurationMs;
   const actorClean = isPlaying && elapsedMs >= gapMs && !isOverflow;
 
-  // Draw Track A2 (AD narrator waveform)
   useEffect(() => {
     const canvas = adCanvasRef.current;
     if (!canvas) return;
@@ -82,7 +84,6 @@ export function MultitrackTimeline({
     ctx.globalAlpha = 1;
   }, [adPeaks, adDurationMs, gapMs, isOverflow]);
 
-  // Draw Track A1 (Protected actor waveform)
   useEffect(() => {
     const canvas = actorCanvasRef.current;
     if (!canvas) return;
@@ -126,7 +127,6 @@ export function MultitrackTimeline({
 
   return (
     <div className="bg-panel border-t border-line px-4 py-3 flex flex-col gap-2.5 select-none">
-      {/* Timeline toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink">
@@ -140,10 +140,12 @@ export function MultitrackTimeline({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={isTightening}
             onClick={onTightenCopy}
-            className="px-2.5 py-1 text-[11px] font-mono rounded-[3px] border border-pass/45 bg-pass/10 text-pass hover:bg-pass/18 transition-colors cursor-pointer"
+            className="px-2.5 py-1 text-[11px] font-mono rounded-[3px] border border-pass/45 bg-pass/10 text-pass hover:bg-pass/18 disabled:opacity-50 disabled:cursor-wait inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            Tighten Copy · 1.00×
+            {isTightening && <Loader2 className="w-3 h-3 animate-spin" />}
+            {isTightening ? "Tightening..." : "Tighten Copy · 1.00×"}
           </button>
           {isOverflow && (
             <button
@@ -158,9 +160,7 @@ export function MultitrackTimeline({
         </div>
       </div>
 
-      {/* Dual-track lanes */}
       <div className="grid grid-cols-[92px_1fr] gap-x-3 items-stretch">
-        {/* Track labels */}
         <div className="flex flex-col gap-1.5 pt-[20px]">
           <div className="h-[44px] flex flex-col justify-center pr-1 border-r border-line">
             <span className="font-mono text-[10px] text-ink font-medium tracking-[0.06em]">A2 · AD</span>
@@ -172,7 +172,6 @@ export function MultitrackTimeline({
           </div>
         </div>
 
-        {/* Clickable ruler + lanes */}
         <div
           ref={laneRef}
           className="relative flex flex-col gap-1.5 cursor-crosshair"
@@ -187,7 +186,6 @@ export function MultitrackTimeline({
             window.addEventListener("pointerup", up);
           }}
         >
-          {/* Ruler */}
           <div className="relative h-[16px] flex items-end justify-between font-mono text-[9.5px] text-ink-faint tabular-nums border-b border-line">
             {ticks.map((ms, idx) => (
               <span key={idx}>{ms === 0 ? "0.0s" : `${(ms / 1000).toFixed(1)}s`}</span>
@@ -200,9 +198,7 @@ export function MultitrackTimeline({
             </span>
           </div>
 
-          {/* A2: Audio Description Track */}
           <div className="relative h-[44px] bg-well border border-line rounded-[2px] overflow-hidden">
-            {/* Safe gap shade */}
             <div
               className="absolute inset-y-0 left-0 bg-pass/[0.04]"
               style={{ width: `${gapPct}%` }}
@@ -226,7 +222,6 @@ export function MultitrackTimeline({
             )}
           </div>
 
-          {/* A1: Protected Actor Dialogue Track */}
           <div className="relative h-[44px] bg-well border border-line rounded-[2px] overflow-hidden">
             <div
               className={`absolute inset-y-[3px] rounded-[2px] border overflow-hidden transition-colors duration-100 ${
@@ -257,13 +252,10 @@ export function MultitrackTimeline({
             </div>
           </div>
 
-          {/* Full-height gap boundary hairline */}
           <div
             className="pointer-events-none absolute top-[16px] bottom-0 w-px border-l border-dashed border-ink/40"
             style={{ left: `${gapPct}%` }}
           />
-
-          {/* Full-height playhead */}
           <div
             className="pointer-events-none absolute top-[12px] bottom-0 w-px bg-ink z-10"
             style={{ left: `${playheadPct}%` }}

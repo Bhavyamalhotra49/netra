@@ -5,6 +5,7 @@ import { Check, Pause, Play, RotateCcw, VolumeX, X } from "lucide-react";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
 import { StageMonitor } from "@/components/StageMonitor";
+import { type IndicLangCode } from "@/lib/sarvam/markup";
 import { SCENE_CUES } from "@/lib/scenes";
 import {
   base64ToArrayBuffer,
@@ -32,12 +33,15 @@ export function StudioShell() {
   const [mode, setMode] = useState<ViewMode>("master");
   const [adText, setAdText] = useState(scene.adText);
   const [speaker, setSpeaker] = useState(scene.defaultSpeaker);
-  const [languageCode, setLanguageCode] = useState<"hi-IN" | "en-IN">(scene.languageCode);
+  const [languageCode, setLanguageCode] = useState<IndicLangCode>(scene.languageCode);
+  const [targetLang, setTargetLang] = useState<IndicLangCode>("en-IN");
   const [gapMs, setGapMs] = useState(scene.gapMs);
   const [pace, setPace] = useState(1.0);
 
   const [hasApiKey, setHasApiKey] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [isTightening, setIsTightening] = useState(false);
+  const [isTranslating, setIsTranslating] = useState(false);
   const [statusMessage, setStatusMessage] = useState("Checking local preview stems...");
   const [isError, setIsError] = useState(false);
 
@@ -123,7 +127,6 @@ export function StudioShell() {
       startOffsetRef.current = clampedOffset;
       startCtxTimeRef.current = now;
 
-      // Subtle room bed with ducking during speech (muted in SDH mode)
       if (mode !== "sdh") {
         const noiseLen = ctx.sampleRate * 2;
         const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
@@ -150,7 +153,6 @@ export function StudioShell() {
         bedSourceRef.current = bed;
       }
 
-      // A2: AD narrator stem
       if (adBuf && clampedOffset < adBuf.duration * 1000) {
         const adGain = ctx.createGain();
         adGain.gain.value = mode === "sdh" ? 0 : 1.0;
@@ -161,7 +163,6 @@ export function StudioShell() {
         adSourceRef.current = src;
       }
 
-      // A1: Protected actor stem starting strictly at gapMs
       if (actorBuf && scene.hasLocalAudio) {
         const actorStartMs = gapMs;
         const actorEndMs = actorStartMs + actorBuf.duration * 1000;
@@ -221,7 +222,6 @@ export function StudioShell() {
     [isPlaying, startFrom]
   );
 
-  // Initial load: health + optional local preview stems (zero API credits)
   useEffect(() => {
     let active = true;
     async function boot() {
@@ -267,7 +267,7 @@ export function StudioShell() {
           setIsError(false);
           setStatusMessage(
             health.hasLocalAdWav
-              ? "Loaded local preview stems (0 credits spent)."
+              ? "Loaded preview stems (0 credits spent)."
               : health.hasApiKey
                 ? "Ready — click Synthesize Beat."
                 : "Add SARVAM_API_KEY in .env.local to synthesize."
@@ -287,7 +287,6 @@ export function StudioShell() {
     };
   }, [ensureAudioCtx, stopSources]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -314,6 +313,7 @@ export function StudioShell() {
     setAdText(next.adText);
     setSpeaker(next.defaultSpeaker);
     setLanguageCode(next.languageCode);
+    setTargetLang(next.languageCode === "hi-IN" ? "en-IN" : "hi-IN");
     setGapMs(next.gapMs);
     setPace(1.0);
     if (!next.hasLocalAudio) {
@@ -334,9 +334,88 @@ export function StudioShell() {
         setAdPeaks(extractPeaks(decoded, 128));
         setWavInfo(hdr);
         setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "cache" });
-        setStatusMessage("Loaded local preview stems (0 credits spent).");
+        setStatusMessage("Loaded preview stems (0 credits spent).");
         setIsError(false);
       })();
+    }
+  };
+
+  const handleTighten = async () => {
+    if (!hasApiKey) {
+      setAdText(scene.tightAdText);
+      setPace(1.0);
+      setIsError(false);
+      setStatusMessage("No API key — loaded local tight sample.");
+      return;
+    }
+
+    setIsTightening(true);
+    setIsError(false);
+    setStatusMessage("Tightening copy via Sarvam 105B...");
+    try {
+      const res = await fetch("/api/tighten", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: adText,
+          gapMs,
+          measuredMs: adDurationMs,
+          languageCode,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Tighten failed.");
+
+      setAdText(data.tightenedText);
+      setPace(1.0);
+      setTelemetry({
+        latencyMs: data.latencyMs,
+        requestId: data.requestId ?? null,
+        warnings: [],
+        source: "live",
+      });
+      setStatusMessage(
+        `Tightened ${data.originalChars}→${data.newChars} chars (${data.latencyMs} ms) — click Synthesize Beat.`
+      );
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(err instanceof Error ? err.message : "Tighten failed.");
+    } finally {
+      setIsTightening(false);
+    }
+  };
+
+  const handleTranslate = async () => {
+    setIsTranslating(true);
+    setIsError(false);
+    setStatusMessage(`Translating to ${targetLang} via Mayura...`);
+    try {
+      const res = await fetch("/api/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: adText,
+          sourceLanguageCode: languageCode,
+          targetLanguageCode: targetLang,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Translation failed.");
+
+      setAdText(data.translatedText);
+      setLanguageCode(targetLang);
+      setTelemetry({
+        latencyMs: data.latencyMs,
+        requestId: data.requestId ?? null,
+        warnings: [],
+        source: "live",
+      });
+      setStatusMessage(`Translated to ${targetLang} (${data.latencyMs} ms).`);
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(err instanceof Error ? err.message : "Translation failed.");
+    } finally {
+      setIsTranslating(false);
     }
   };
 
@@ -396,7 +475,6 @@ export function StudioShell() {
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-canvas text-ink lg:overflow-hidden">
-      {/* Top Transport Header */}
       <header className="h-[46px] shrink-0 bg-panel border-b border-line px-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" className="shrink-0">
@@ -412,7 +490,6 @@ export function StudioShell() {
           </span>
         </div>
 
-        {/* 4-mode monitor switch */}
         <nav
           aria-label="Monitor mode"
           className="flex items-center bg-well border border-line rounded-[3px] p-0.5 gap-0.5"
@@ -444,9 +521,7 @@ export function StudioShell() {
         </div>
       </header>
 
-      {/* 3-pane studio workspace */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[216px_1fr_316px]">
-        {/* Left Cue Sheet & Compliance Rail */}
         <aside className="hidden lg:flex flex-col justify-between bg-panel border-r border-line overflow-y-auto">
           <div className="p-3 flex flex-col gap-4">
             <section>
@@ -510,7 +585,6 @@ export function StudioShell() {
           </div>
         </aside>
 
-        {/* Center Stage + Multitrack Timeline */}
         <main className="flex flex-col min-w-0 min-h-0 bg-canvas">
           <StageMonitor
             scene={scene}
@@ -525,7 +599,6 @@ export function StudioShell() {
             isPlaying={isPlaying}
           />
 
-          {/* Transport strip */}
           <div className="h-[42px] shrink-0 bg-panel px-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <button
@@ -580,14 +653,10 @@ export function StudioShell() {
             actorPeaks={actorPeaks}
             elapsedMs={elapsedMs}
             isPlaying={isPlaying}
+            isTightening={isTightening}
             recommendedPace={recommendedPace}
             onSeek={handleSeek}
-            onTightenCopy={() => {
-              setAdText(scene.tightAdText);
-              setPace(1.0);
-              setIsError(false);
-              setStatusMessage("Tight 1.00× copy loaded — click Synthesize Beat.");
-            }}
+            onTightenCopy={() => void handleTighten()}
             onApplyAutoPace={() => {
               setPace(recommendedPace);
               setIsError(false);
@@ -596,14 +665,19 @@ export function StudioShell() {
           />
         </main>
 
-        {/* Right Inspector Rail */}
         <InspectorRail
           adText={adText}
           onChangeText={setAdText}
+          languageCode={languageCode}
+          targetLang={targetLang}
+          onChangeTargetLang={setTargetLang}
+          isTranslating={isTranslating}
+          onTranslate={() => void handleTranslate()}
           speaker={speaker}
           onChangeSpeaker={(id, lang) => {
             setSpeaker(id);
             setLanguageCode(lang);
+            setTargetLang(lang === "hi-IN" ? "en-IN" : "hi-IN");
           }}
           gapMs={gapMs}
           onChangeGapMs={setGapMs}
@@ -616,7 +690,7 @@ export function StudioShell() {
           isError={isError}
           isSynthesizing={isSynthesizing}
           hasApiKey={hasApiKey}
-          onSynthesize={handleSynthesize}
+          onSynthesize={() => void handleSynthesize()}
         />
       </div>
     </div>
