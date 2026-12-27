@@ -6,6 +6,7 @@ import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
+import { MissionStrip } from "@/components/MissionStrip";
 import { PeakMeter } from "@/components/PeakMeter";
 import { StageMonitor } from "@/components/StageMonitor";
 import { buildComplianceReceipt, buildReelSrt, buildSrt, buildVtt, downloadTextFile } from "@/lib/export";
@@ -49,6 +50,10 @@ async function fetchStemBuffer(sceneId: string, track: "ad" | "actor"): Promise<
 export function StudioShell() {
   const [workspaceTab, setWorkspaceTab] = useState<"stage" | "dubs">("stage");
   const [exportOpen, setExportOpen] = useState(false);
+  const [showGuide, setShowGuide] = useState(true);
+  const [hasPlayedOnce, setHasPlayedOnce] = useState(false);
+  const [hasFixedOnce, setHasFixedOnce] = useState(false);
+  const [hasOpenedDubs, setHasOpenedDubs] = useState(false);
   const [importedScenes, setImportedScenes] = useState<CueScene[]>([]);
   const [customScene, setCustomScene] = useState<CueScene | null>(null);
   const [activeSceneId, setActiveSceneId] = useState(SCENE_CUES[0].id);
@@ -268,6 +273,7 @@ export function StudioShell() {
     }
 
     setIsPlaying(true);
+    setHasPlayedOnce(true);
     const tick = () => {
       const currentMs = startOffsetRef.current + (ctx.currentTime - startCtxTimeRef.current) * 1000;
       if (currentMs >= effectiveTotal) { stopSources(); startOffsetRef.current = 0; setElapsedMs(0); return; }
@@ -504,7 +510,8 @@ export function StudioShell() {
       adRawBytesRef.current = ab.slice(0); adBufferRef.current = decoded;
       takeBRef.current = { adText: data.finalText, pace: 1.0, buffer: decoded, rawBytes: ab.slice(0), peaks: newPeaks, wavInfo: newWavInfo, telemetry: newTelemetry };
       setAdText(data.finalText); setPace(1.0); setAdPeaks(newPeaks); setWavInfo(newWavInfo); setTelemetry(newTelemetry);
-      setAutoFitTrace(data.trace as AutoFitTrace); setActiveTake(takeARef.current ? "B" : null);
+      setAutoFitTrace(data.trace as AutoFitTrace);
+      if (data.fit?.fits) setHasFixedOnce(true); setActiveTake(takeARef.current ? "B" : null);
       rememberCue(scene.id, data.finalText, data.wav.durationMs);
       setStatusMessage(data.fit?.fits ? `Locked at ${(data.wav.durationMs / 1000).toFixed(2)}s · A/B audition ready.` : `Shortened to ${(data.wav.durationMs / 1000).toFixed(2)}s.`);
     } catch (err) {
@@ -630,7 +637,7 @@ export function StudioShell() {
           </button>
           <button
             type="button"
-            onClick={() => setWorkspaceTab("dubs")}
+            onClick={() => { setWorkspaceTab("dubs"); setHasOpenedDubs(true); }}
             className={`btn-detent px-3 py-1 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer ${workspaceTab === "dubs" ? "bg-raised text-tally border border-tally/40 font-medium" : "text-ink-muted hover:text-ink border border-transparent"}`}
           >
             <Globe2 className="w-3.5 h-3.5" /> Pan-India Dubs
@@ -682,6 +689,20 @@ export function StudioShell() {
         </div>
       </header>
 
+      {showGuide && (
+        <MissionStrip
+          hasPlayed={hasPlayedOnce}
+          hasFixed={hasFixedOnce}
+          hasOpenedDubs={hasOpenedDubs}
+          isOverflow={isOverflow}
+          deltaMs={deltaMs}
+          gapMs={gapMs}
+          onPlay={() => { setWorkspaceTab("stage"); togglePlay(); }}
+          onAutoFit={() => { setWorkspaceTab("stage"); void handleAutoFit(); }}
+          onOpenDubs={() => { setWorkspaceTab("dubs"); setHasOpenedDubs(true); }}
+          onDismiss={() => setShowGuide(false)}
+        />
+      )}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[216px_1fr_316px]">
         <aside className="hidden lg:flex flex-col justify-between bg-panel border-r border-line overflow-y-auto">
           <div className="p-3 flex flex-col gap-3">
