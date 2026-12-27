@@ -48,6 +48,27 @@ export interface SaarasCheck {
   requestId: string | null;
 }
 
+export interface AutoFitPass {
+  pass: number;
+  text: string;
+  chars: number;
+  targetChars: number;
+  durationMs: number;
+  deltaMs: number;
+  fits: boolean;
+  llmLatencyMs: number;
+  ttsLatencyMs: number;
+  requestId: string | null;
+}
+
+export interface AutoFitTrace {
+  beforeMs: number;
+  afterMs: number;
+  converged: boolean;
+  passes: AutoFitPass[];
+  totalLatencyMs: number;
+}
+
 export interface ClientLintState {
   valid: boolean;
   charCount: number;

@@ -1,15 +1,6 @@
 export type IndicLangCode =
-  | "hi-IN"
-  | "en-IN"
-  | "bn-IN"
-  | "gu-IN"
-  | "kn-IN"
-  | "ml-IN"
-  | "mr-IN"
-  | "od-IN"
-  | "pa-IN"
-  | "ta-IN"
-  | "te-IN";
+  | "hi-IN" | "en-IN" | "bn-IN" | "gu-IN" | "kn-IN"
+  | "ml-IN" | "mr-IN" | "od-IN" | "pa-IN" | "ta-IN" | "te-IN";
 
 export const INDIC_LANGUAGES: { code: IndicLangCode; label: string }[] = [
   { code: "hi-IN", label: "Hindi (hi-IN)" },
@@ -35,13 +26,11 @@ export interface MarkupParts {
 }
 
 const OUTER_TAG_RE = /^<([a-z]+)>([\s\S]*?)<\/\1>$/i;
-const SOUND_CUE_RE = /\[(SIGH|LAUGH|GASP|YAWN|COUGH|CHUCKLE)\]/g;
+const SOUND_CUE_RE = new RegExp("\\[(SIGH|LAUGH|GASP|YAWN|COUGH|CHUCKLE)\\]", "g");
 
-// Separates outer emotion wrapper and bracket cues so LLM/MT calls only touch spoken prose.
 export function splitOuterTag(raw: string): MarkupParts {
   const trimmed = raw.trim();
   const match = trimmed.match(OUTER_TAG_RE);
-
   let openTag = "";
   let closeTag = "";
   let body = trimmed;
@@ -66,26 +55,28 @@ export function splitOuterTag(raw: string): MarkupParts {
 
 export function rewrapOuterTag(parts: MarkupParts, newInner: string): string {
   const cleaned = newInner.replace(/\s+/g, " ").trim();
-  const withCues = parts.soundCues.length
-    ? `${cleaned} ${parts.soundCues.join(" ")}`
-    : cleaned;
+  const withCues = parts.soundCues.length ? `${cleaned} ${parts.soundCues.join(" ")}` : cleaned;
   return `${parts.openTag}${withCues}${parts.closeTag}`;
 }
 
 export function stripReasoningAndQuotes(raw: string): string {
   return raw
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/```[\s\S]*?```/g, "")
+    .replace(/\x60{3}[\s\S]*?\x60{3}/g, "")
     .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
     .replace(/\r?\n+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-export function computeTargetChars(innerLength: number, gapMs: number, measuredMs: number): number {
+export function computeTargetChars(
+  innerLength: number,
+  gapMs: number,
+  measuredMs: number,
+  headroom = 0.88
+): number {
   if (measuredMs > gapMs && gapMs > 0) {
-    // 0.88 safety factor leaves breathing room before the actor's line enters
-    return Math.max(18, Math.floor(innerLength * (gapMs / measuredMs) * 0.88));
+    return Math.max(16, Math.floor((innerLength / measuredMs) * gapMs * headroom));
   }
-  return Math.max(18, Math.floor(innerLength * 0.72));
+  return Math.max(16, Math.floor(innerLength * 0.72));
 }
