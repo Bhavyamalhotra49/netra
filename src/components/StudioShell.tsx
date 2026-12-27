@@ -4,51 +4,48 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
+  Clapperboard,
   Download,
   FileText,
   Film,
-  Globe2,
+  Layers,
   Loader2,
-  Monitor,
+  Music,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Sparkles,
   Upload,
-  Activity,
-  Clapperboard,
-  Layers,
-  Music,
-  VolumeX,
 } from "lucide-react";
 import { formatSmpte, parseGlossaryTerms } from "@/audio/broadcastCore.mjs";
 import { applyCbfcCutToGap } from "@/audio/cbfcConform.mjs";
 import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
-import { TelemetryLabPanel } from "@/components/TelemetryLabPanel";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
 import { PeakMeter } from "@/components/PeakMeter";
 import { StageMonitor } from "@/components/StageMonitor";
+import { TelemetryLabPanel } from "@/components/TelemetryLabPanel";
 import { buildComplianceReceipt, buildReelSrt, buildSrt, buildVtt, downloadTextFile } from "@/lib/export";
+import { FEATURE_REEL_CUES } from "@/lib/featureReel";
 import { buildSarvamBenchmarkJson, openDirectorQcCertificate } from "@/lib/qcReport";
 import { VALID_LANG_SET, type IndicLangCode } from "@/lib/sarvam/markup";
 import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
-import { FEATURE_REEL_CUES } from "@/lib/featureReel";
 import { SCENE_CUES } from "@/lib/scenes";
 import { downloadBlob, extractAudioWavFromMedia, renderMixdownWav } from "@/lib/wavMixdown";
 import { base64ToArrayBuffer, extractPeaks, formatTimecode, lintBeatClient, parseWavHeader } from "@/lib/wavPeaks";
 import type {
   AutoFitTrace,
   CueScene,
+  DiagnosticProbeRow,
   DubMatrixRow,
   FrameRate,
+  ReelCueState,
   SaarasCheck,
   SynthesisTelemetry,
   TranslationRegister,
   ViewMode,
-  DiagnosticProbeRow,
-  ReelCueState,
   WavHeaderInfo,
 } from "@/types/studio";
 
@@ -77,16 +74,18 @@ async function fetchStemBuffer(sceneId: string, track: "ad" | "actor"): Promise<
 
 export function StudioShell() {
   const [workspaceTab, setWorkspaceTab] = useState<"stage" | "dubs" | "lab">("stage");
+  const [importOpen, setImportOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+
+  const [importedScenes, setImportedScenes] = useState<CueScene[]>([]);
+  const [customScene, setCustomScene] = useState<CueScene | null>(null);
+  const [activeSceneId, setActiveSceneId] = useState(SCENE_CUES[0].id);
+  const [editedCopyByScene, setEditedCopyByScene] = useState<Record<string, { text: string; durationMs: number }>>({});
   const [reelStates, setReelStates] = useState<Record<string, ReelCueState>>({});
   const [isMasteringReel, setIsMasteringReel] = useState(false);
   const [masterProgress, setMasterProgress] = useState("");
   const [probes, setProbes] = useState<DiagnosticProbeRow[]>([]);
   const [isProbing, setIsProbing] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [importedScenes, setImportedScenes] = useState<CueScene[]>([]);
-  const [customScene, setCustomScene] = useState<CueScene | null>(null);
-  const [activeSceneId, setActiveSceneId] = useState(SCENE_CUES[0].id);
-  const [editedCopyByScene, setEditedCopyByScene] = useState<Record<string, { text: string; durationMs: number }>>({});
 
   const allScenes = useMemo(() => {
     const base = importedScenes.length > 0 ? importedScenes : SCENE_CUES;
@@ -120,7 +119,7 @@ export function StudioShell() {
   const [isVerifyingAd, setIsVerifyingAd] = useState(false);
   const [isExportingWav, setIsExportingWav] = useState(false);
   const [isDraftingReel, setIsDraftingReel] = useState(false);
-  const [statusMessage, setStatusMessage] = useState("Ready");
+  const [statusMessage, setStatusMessage] = useState("");
   const [isError, setIsError] = useState(false);
 
   const [dubRows, setDubRows] = useState<DubMatrixRow[]>([]);
@@ -176,9 +175,7 @@ export function StudioShell() {
   }, []);
 
   useEffect(() => {
-    return () => {
-      if (videoUrl) URL.revokeObjectURL(videoUrl);
-    };
+    return () => { if (videoUrl) URL.revokeObjectURL(videoUrl); };
   }, [videoUrl]);
 
   const rememberCue = useCallback((sceneId: string, text: string, durationMs: number) => {
@@ -202,10 +199,7 @@ export function StudioShell() {
 
   const stopSources = useCallback(() => {
     [adSourceRef, actorSourceRef, bedSourceRef, dubSourceRef].forEach((ref) => {
-      if (ref.current) {
-        try { ref.current.stop(); } catch { /* stopped */ }
-        ref.current = null;
-      }
+      if (ref.current) { try { ref.current.stop(); } catch { /* stopped */ } ref.current = null; }
     });
     cancelAnimationFrame(rafRef.current);
     setIsPlaying(false);
@@ -217,6 +211,16 @@ export function StudioShell() {
     startOffsetRef.current = 0;
     setElapsedMs(0);
   }, [stopSources]);
+
+  const applyAudioBase64ToStage = useCallback(async (audioBase64: string, durationHintMs?: number) => {
+    const ab = base64ToArrayBuffer(audioBase64);
+    const { ctx } = ensureAudioGraph();
+    const hdr = parseWavHeader(ab.slice(0));
+    const decoded = await ctx.decodeAudioData(ab.slice(0));
+    adRawBytesRef.current = ab.slice(0); adBufferRef.current = decoded;
+    setAdPeaks(extractPeaks(decoded, 128));
+    setWavInfo(hdr ?? { durationMs: durationHintMs ?? Math.round(decoded.duration * 1000), sampleRate: decoded.sampleRate, bitsPerSample: 16, channels: 1, byteSize: ab.byteLength });
+  }, [ensureAudioGraph]);
 
   const loadSceneStems = useCallback(async (sceneId: string, apiAvailable: boolean, hasLocalAudio: boolean) => {
     const seq = ++loadSeqRef.current;
@@ -234,12 +238,12 @@ export function StudioShell() {
         setActorPeaks(extractPeaks(uploaded, 96));
         setActorDurationMs(Math.round(uploaded.duration * 1000));
       }
-      setStatusMessage("Uploaded clip active.");
+      setStatusMessage("Uploaded clip ready.");
       return;
     }
 
     if (!hasLocalAudio) {
-      setStatusMessage("SRT cue loaded — click Synthesize Beat.");
+      setStatusMessage("Click Generate Audio to render this cue.");
       return;
     }
 
@@ -254,7 +258,8 @@ export function StudioShell() {
         const decoded = await ctx.decodeAudioData(adBytes.slice(0));
         if (seq !== loadSeqRef.current) return;
         adRawBytesRef.current = adBytes.slice(0); adBufferRef.current = decoded;
-        setAdPeaks(extractPeaks(decoded, 128)); setWavInfo(hdr);
+        setAdPeaks(extractPeaks(decoded, 128));
+        setWavInfo(hdr ?? { durationMs: Math.round(decoded.duration * 1000), sampleRate: decoded.sampleRate, bitsPerSample: 16, channels: 1, byteSize: adBytes.byteLength });
         setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "cache" });
         loadedAd = true;
       } catch { /* empty */ }
@@ -268,11 +273,7 @@ export function StudioShell() {
         setActorDurationMs(Math.round(decoded.duration * 1000));
       } catch { /* empty */ }
     }
-    setStatusMessage(
-      loadedAd ? "Stems loaded — press Play or Space to audition."
-        : apiAvailable ? "Click Synthesize Beat to generate audio."
-        : "Add SARVAM_API_KEY to enable live synthesis."
-    );
+    setStatusMessage(loadedAd ? "Press Play (Space) to audition." : apiAvailable ? "Click Generate Audio to begin." : "Add API key to enable live generation.");
   }, [ensureAudioGraph]);
 
   const startFrom = useCallback(async (offsetMs: number, overrideTotalMs?: number) => {
@@ -280,9 +281,7 @@ export function StudioShell() {
     const { ctx, bus } = ensureAudioGraph();
     if (ctx.state === "suspended") await ctx.resume();
     const adBuf = adBufferRef.current, actorBuf = actorBufferRef.current;
-    if (!adBuf && !actorBuf) {
-      setIsError(true); setStatusMessage("No audio loaded yet."); return;
-    }
+    if (!adBuf && !actorBuf) { setIsError(true); setStatusMessage("No audio loaded yet."); return; }
     const effectiveTotal = overrideTotalMs ?? totalMs;
     const now = ctx.currentTime;
     const clampedOffset = Math.max(0, Math.min(offsetMs, effectiveTotal));
@@ -300,8 +299,7 @@ export function StudioShell() {
       const bed = ctx.createBufferSource(); bed.buffer = noiseBuf; bed.loop = true;
       const filter = ctx.createBiquadFilter(); filter.type = "lowpass"; filter.frequency.value = mode === "theater" ? 320 : 620;
       const bedGain = ctx.createGain();
-      const level = mode === "theater" ? 0.005 : 0.008;
-      bedGain.gain.setValueAtTime(level * 2.2, now); bedGain.gain.linearRampToValueAtTime(level, now + 0.2);
+      bedGain.gain.value = mode === "theater" ? 0.005 : 0.008;
       bed.connect(filter).connect(bedGain).connect(bus); bed.start(now); bedSourceRef.current = bed;
     }
 
@@ -366,7 +364,7 @@ export function StudioShell() {
     setAdPeaks(target.peaks); setWavInfo(target.wavInfo); setAdText(target.adText);
     setPace(target.pace); setTelemetry(target.telemetry); setSaarasCheck(null); setActiveTake(slot);
     startOffsetRef.current = 0; setElapsedMs(0); setIsError(false);
-    setStatusMessage(slot === "A" ? `Take A · Original (${(target.wavInfo.durationMs / 1000).toFixed(2)}s)` : `Take B · Auto-Fit (${(target.wavInfo.durationMs / 1000).toFixed(2)}s)`);
+    setStatusMessage(slot === "A" ? `Before (${(target.wavInfo.durationMs / 1000).toFixed(2)}s)` : `After (${(target.wavInfo.durationMs / 1000).toFixed(2)}s)`);
     if (wasPlaying) void startFrom(0, Math.max(target.wavInfo.durationMs, actorOffsetMs + (actorDurationMs || 2200), gapMs + 1500));
   }, [actorDurationMs, actorOffsetMs, gapMs, isPlaying, startFrom, stopSources]);
 
@@ -392,31 +390,10 @@ export function StudioShell() {
       else if (e.key === "2") setMode("blindfold");
       else if (e.key === "3") setMode("sdh");
       else if (e.key === "4") setMode("theater");
-      else if ((e.key === "a" || e.key === "A") && takeARef.current) switchTake("A");
-      else if ((e.key === "b" || e.key === "B") && takeBRef.current) switchTake("B");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [resetPlayback, switchTake, togglePlay, workspaceTab]);
-
-  const applyAudioBase64ToStage = useCallback(async (audioBase64: string, durationHintMs?: number) => {
-    const ab = base64ToArrayBuffer(audioBase64);
-    const { ctx } = ensureAudioGraph();
-    const hdr = parseWavHeader(ab.slice(0));
-    const decoded = await ctx.decodeAudioData(ab.slice(0));
-    adRawBytesRef.current = ab.slice(0);
-    adBufferRef.current = decoded;
-    setAdPeaks(extractPeaks(decoded, 128));
-    setWavInfo(
-      hdr ?? {
-        durationMs: durationHintMs ?? Math.round(decoded.duration * 1000),
-        sampleRate: decoded.sampleRate,
-        bitsPerSample: 16,
-        channels: 1,
-        byteSize: ab.byteLength,
-      }
-    );
-  }, [ensureAudioGraph]);
+  }, [resetPlayback, togglePlay, workspaceTab]);
 
   const handleSelectScene = (sceneId: string) => {
     const next = allScenes.find((c) => c.id === sceneId);
@@ -437,293 +414,170 @@ export function StudioShell() {
       adBufferRef.current = null; adRawBytesRef.current = null; actorBufferRef.current = null;
       setAdPeaks([]); setActorPeaks([]); setWavInfo(null); setActorDurationMs(0);
       setIsError(false);
-      setStatusMessage("Song / Lyrics Lock Zone (MIB-2026 §3.2(iii)) — narration suppressed over vocals.");
+      setStatusMessage("Song & lyrics active — narration suppressed per MIB-2026.");
       return;
     }
-
     if (mastered?.audioBase64) {
       actorBufferRef.current = null; setActorPeaks([]); setActorDurationMs(0);
-      setIsError(false);
-      setStatusMessage(`Loaded mastered cue (${(mastered.durationMs / 1000).toFixed(2)}s · ${mastered.status.toUpperCase()}).`);
+      setIsError(false); setStatusMessage(`Loaded mastered cue (${(mastered.durationMs / 1000).toFixed(2)}s).`);
       void applyAudioBase64ToStage(mastered.audioBase64, mastered.durationMs);
       return;
     }
-
     void loadSceneStems(next.id, hasApiKey, next.hasLocalAudio);
   };
 
   const handleLoadFeatureReel = () => {
-    resetPlayback();
+    setImportOpen(false); resetPlayback();
     setImportedScenes(FEATURE_REEL_CUES);
-    setReelStates({
-      "reel-04-song-lock": {
-        status: "song-protected",
-        text: FEATURE_REEL_CUES[3].adText,
-        durationMs: 0,
-        deltaMs: 0,
-      },
-    });
+    setReelStates({ "reel-04-song-lock": { status: "song-protected", text: FEATURE_REEL_CUES[3].adText, durationMs: 0, deltaMs: 0 } });
     const first = FEATURE_REEL_CUES[0];
-    setActiveSceneId(first.id);
-    setAdText(first.adText);
-    setSpeaker(first.defaultSpeaker);
-    setLanguageCode(first.languageCode);
-    setTargetLang("en-IN");
-    setGapMs(first.gapMs);
-    setCbfcTrimAppliedMs(0);
-    setPace(1.0);
+    setActiveSceneId(first.id); setAdText(first.adText); setSpeaker(first.defaultSpeaker);
+    setLanguageCode(first.languageCode); setTargetLang("en-IN"); setGapMs(first.gapMs); setCbfcTrimAppliedMs(0); setPace(1.0);
     setWorkspaceTab("stage");
     void loadSceneStems(first.id, hasApiKey, false);
-    setStatusMessage("Loaded 6-cue Indian feature reel (5 dialogue gaps + 1 Song Lock Zone). Click Master Entire Reel.");
+    setStatusMessage("Loaded 6-cue film reel (5 gaps + 1 song lock).");
   };
 
   const handleMasterEntireReel = async () => {
     if (!hasApiKey || isMasteringReel) return;
-    resetPlayback();
-    setIsMasteringReel(true);
-    setIsError(false);
-
-    let lockedCount = 0;
-    let songCount = 0;
+    resetPlayback(); setIsMasteringReel(true); setIsError(false);
+    let lockedCount = 0, songCount = 0;
 
     for (let i = 0; i < allScenes.length; i++) {
       const c = allScenes[i];
       if (c.isSongLock) {
         songCount++;
-        setReelStates((prev) => ({
-          ...prev,
-          [c.id]: { status: "song-protected", text: c.adText, durationMs: 0, deltaMs: 0 },
-        }));
+        setReelStates((prev) => ({ ...prev, [c.id]: { status: "song-protected", text: c.adText, durationMs: 0, deltaMs: 0 } }));
         continue;
       }
-
       setMasterProgress(`${i + 1}/${allScenes.length}`);
-      setStatusMessage(`Mastering cue ${c.index} (${c.title})...`);
-      setReelStates((prev) => ({
-        ...prev,
-        [c.id]: { status: "compiling", text: c.adText, durationMs: 0, deltaMs: 0 },
-      }));
+      setStatusMessage(`Mastering ${c.title}...`);
+      setReelStates((prev) => ({ ...prev, [c.id]: { status: "compiling", text: c.adText, durationMs: 0, deltaMs: 0 } }));
 
       try {
         const cueText = c.id === activeSceneId ? adText : (editedCopyByScene[c.id]?.text ?? c.adText);
         const synthRes = await fetch("/api/synthesize", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            text: cueText,
-            speaker: c.defaultSpeaker,
-            languageCode: c.languageCode,
-            pace: 1.0,
-            windowMs: c.gapMs,
-          }),
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: cueText, speaker: c.defaultSpeaker, languageCode: c.languageCode, pace: 1.0, windowMs: c.gapMs }),
         });
         const synthData = await synthRes.json();
         if (!synthRes.ok) throw new Error(synthData.error || "Synthesis failed.");
 
-        let finalText = cueText;
-        let finalB64 = synthData.audioBase64 as string;
-        let finalDurationMs = Number(synthData.wav.durationMs);
-        let finalPasses = 0;
-
+        let finalText = cueText, finalB64 = synthData.audioBase64 as string, finalDurationMs = Number(synthData.wav.durationMs), finalPasses = 0;
         if (finalDurationMs > c.gapMs) {
-          setStatusMessage(`Cue ${c.index} overflowed (${(finalDurationMs / 1000).toFixed(2)}s > ${(c.gapMs / 1000).toFixed(2)}s) — Auto-Fitting at 1.00×...`);
           const fitRes = await fetch("/api/autofit", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              text: cueText,
-              speaker: c.defaultSpeaker,
-              languageCode: c.languageCode,
-              gapMs: c.gapMs,
-              currentDurationMs: finalDurationMs,
-            }),
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: cueText, speaker: c.defaultSpeaker, languageCode: c.languageCode, gapMs: c.gapMs, currentDurationMs: finalDurationMs }),
           });
           const fitData = await fitRes.json();
           if (fitRes.ok && fitData.audioBase64) {
-            finalText = fitData.finalText;
-            finalB64 = fitData.audioBase64;
-            finalDurationMs = Number(fitData.wav.durationMs);
-            finalPasses = fitData.trace?.passes?.length ?? 1;
+            finalText = fitData.finalText; finalB64 = fitData.audioBase64;
+            finalDurationMs = Number(fitData.wav.durationMs); finalPasses = fitData.trace?.passes?.length ?? 1;
           }
         }
-
         const cueDelta = c.gapMs - finalDurationMs;
-        const cueFits = cueDelta >= 0;
-        if (cueFits) lockedCount++;
-
+        if (cueDelta >= 0) lockedCount++;
         rememberCue(c.id, finalText, finalDurationMs);
-        setReelStates((prev) => ({
-          ...prev,
-          [c.id]: {
-            status: cueFits ? "locked" : "overrun",
-            text: finalText,
-            durationMs: finalDurationMs,
-            deltaMs: cueDelta,
-            passes: finalPasses,
-            audioBase64: finalB64,
-          },
-        }));
-
-        if (c.id === activeSceneId) {
-          setAdText(finalText);
-          await applyAudioBase64ToStage(finalB64, finalDurationMs);
-        }
+        setReelStates((prev) => ({ ...prev, [c.id]: { status: cueDelta >= 0 ? "locked" : "overrun", text: finalText, durationMs: finalDurationMs, deltaMs: cueDelta, passes: finalPasses, audioBase64: finalB64 } }));
+        if (c.id === activeSceneId) { setAdText(finalText); await applyAudioBase64ToStage(finalB64, finalDurationMs); }
       } catch (err) {
-        setReelStates((prev) => ({
-          ...prev,
-          [c.id]: {
-            status: "error",
-            text: c.adText,
-            durationMs: 0,
-            deltaMs: 0,
-            error: sanitizeErrorMessage(err, "Failed"),
-          },
-        }));
+        setReelStates((prev) => ({ ...prev, [c.id]: { status: "error", text: c.adText, durationMs: 0, deltaMs: 0, error: sanitizeErrorMessage(err) } }));
       }
     }
-
-    setMasterProgress("");
-    setIsMasteringReel(false);
-    setStatusMessage(`Reel mastered: ${lockedCount} locked at 1.00×${songCount ? ` · ${songCount} song zone protected` : ""}.`);
-  };
-
-  const handleRunProbe = async () => {
-    setIsProbing(true);
-    setIsError(false);
-    setStatusMessage("Running live 4-tag expressive diagnostic probe...");
-    try {
-      const res = await fetch("/api/probe", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Probe failed.");
-      setProbes((data.rows || []) as DiagnosticProbeRow[]);
-      setStatusMessage(`4-tag diagnostic probe finished in ${(data.totalLatencyMs / 1000).toFixed(1)}s.`);
-    } catch (err) {
-      setIsError(true);
-      setStatusMessage(sanitizeErrorMessage(err, "Diagnostic probe failed."));
-    } finally {
-      setIsProbing(false);
-    }
+    setMasterProgress(""); setIsMasteringReel(false);
+    setStatusMessage(`Reel ready: ${lockedCount} fitted${songCount ? ` · ${songCount} song protected` : ""}.`);
   };
 
   const handleLoadVideo = async (file: File) => {
-    resetPlayback();
+    setImportOpen(false); resetPlayback();
     if (videoUrl) URL.revokeObjectURL(videoUrl);
-    const nextUrl = URL.createObjectURL(file);
-    setVideoUrl(nextUrl);
-    setVideoName(file.name);
-    setWorkspaceTab("stage");
-    setIsError(false);
+    setVideoUrl(URL.createObjectURL(file)); setVideoName(file.name); setWorkspaceTab("stage"); setIsError(false);
 
     if (!hasApiKey) {
-      setStatusMessage(`Local proxy loaded: ${file.name} (0 video bytes uploaded).`);
+      setStatusMessage(`Loaded ${file.name} locally (0 bytes uploaded).`);
       if (videoInputRef.current) videoInputRef.current.value = "";
       return;
     }
-
-    setIsAnalyzingClip(true);
-    setStatusMessage("Air-gapped proxy: extracting 16 kHz audio locally & scanning dialogue gaps...");
+    setIsAnalyzingClip(true); setStatusMessage("Extracting audio locally & scanning dialogue gaps...");
     try {
       const { ctx } = ensureAudioGraph();
       const extracted = await extractAudioWavFromMedia(file, ctx, 30);
       const fd = new FormData();
       fd.append("file", extracted.wavBlob, "proxy-audio.wav");
       fd.append("clipDurationMs", String(Math.min(30000, extracted.durationMs)));
-
       const res = await fetch("/api/analyze-clip", { method: "POST", body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Gap scan failed.");
-
       const detectedLang: "hi-IN" | "en-IN" = data.languageCode === "en-IN" ? "en-IN" : "hi-IN";
       const detectedGap = Number(data.analysis?.recommendedGapMs) || 4000;
       const uploadedScene: CueScene = {
-        id: "custom-upload", index: "MP4",
-        title: file.name.replace(/\.[^.]+$/, "").slice(0, 22) || "Film Clip",
-        slugline: `LOCAL PROXY · ${file.name.toUpperCase()}`, timeOfDay: "AIR-GAPPED",
-        languageCode: detectedLang,
-        defaultSpeaker: detectedLang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm",
-        gapMs: detectedGap,
+        id: "custom-upload", index: "MP4", title: file.name.replace(/\.[^.]+$/, "").slice(0, 22) || "Film Clip",
+        slugline: file.name, timeOfDay: "LOCAL", languageCode: detectedLang,
+        defaultSpeaker: detectedLang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm", gapMs: detectedGap,
         adText: detectedLang === "en-IN" ? "<whisper>In the quiet pause before speech begins, the frame holds steady.</whisper>" : "<whisper>संवाद शुरू होने से पहले के सन्नाटे में दृश्य स्थिर रहता है।</whisper>",
         tightAdText: detectedLang === "en-IN" ? "<whisper>The frame holds steady.</whisper>" : "<whisper>दृश्य स्थिर रहता है।</whisper>",
-        actorName: "Film Track", actorCaption: data.transcript || "(No speech detected)",
-        ambienceLabel: "local film proxy", hasLocalAudio: true,
+        actorName: "Film Track", actorCaption: data.transcript || "(No speech detected)", ambienceLabel: "local", hasLocalAudio: true,
       };
-
-      customActorBufferRef.current = extracted.audioBuffer;
-      adBufferRef.current = null; adRawBytesRef.current = null; actorBufferRef.current = extracted.audioBuffer;
+      customActorBufferRef.current = extracted.audioBuffer; adBufferRef.current = null; adRawBytesRef.current = null; actorBufferRef.current = extracted.audioBuffer;
       takeARef.current = null; takeBRef.current = null;
       setCustomScene(uploadedScene); setActiveSceneId("custom-upload"); setActiveTake(null); setAutoFitTrace(null);
       setAdText(uploadedScene.adText); setSpeaker(uploadedScene.defaultSpeaker);
       setLanguageCode(typeof data.languageCode === "string" && VALID_LANG_SET.has(data.languageCode) ? (data.languageCode as IndicLangCode) : detectedLang);
-      setTargetLang(detectedLang === "hi-IN" ? "en-IN" : "hi-IN");
-      setGapMs(detectedGap); setCbfcTrimAppliedMs(0); setPace(1.0);
+      setTargetLang(detectedLang === "hi-IN" ? "en-IN" : "hi-IN"); setGapMs(detectedGap); setCbfcTrimAppliedMs(0); setPace(1.0);
       setAdPeaks([]); setWavInfo(null); setActorPeaks(extractPeaks(extracted.audioBuffer, 96)); setActorDurationMs(extracted.durationMs);
-      setTelemetry({ latencyMs: data.latencyMs, requestId: data.requestId ?? null, warnings: [], source: "live" });
-      setStatusMessage(`0 video bytes uploaded · detected ${(detectedGap / 1000).toFixed(2)}s gap (${data.words?.length ?? 0} words).`);
+      setStatusMessage(`Detected ${(detectedGap / 1000).toFixed(2)}s gap locally (0 video bytes uploaded).`);
     } catch (err) {
-      setStatusMessage(`Local proxy synced (${sanitizeErrorMessage(err, "gap scan skipped")}).`);
-    } finally {
-      setIsAnalyzingClip(false);
-      if (videoInputRef.current) videoInputRef.current.value = "";
-    }
+      setStatusMessage(`Loaded video locally (${sanitizeErrorMessage(err, "gap scan skipped")}).`);
+    } finally { setIsAnalyzingClip(false); if (videoInputRef.current) videoInputRef.current.value = ""; }
   };
 
   const handleDraftReel = async () => {
-    setIsDraftingReel(true); setIsError(false); setStatusMessage("Drafting MIB-2026 audio descriptions for reel...");
+    setImportOpen(false); setIsDraftingReel(true); setIsError(false); setStatusMessage("Drafting narration scripts for reel...");
     try {
       const res = await fetch("/api/draft-reel", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          languageCode,
-          gaps: allScenes.map((c) => ({ id: c.id, gapMs: c.gapMs, nextDialogue: c.actorCaption })),
-        }),
+        body: JSON.stringify({ languageCode, gaps: allScenes.filter((c) => !c.isSongLock).map((c) => ({ id: c.id, gapMs: c.gapMs, nextDialogue: c.actorCaption })) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Reel draft failed.");
       let count = 0;
       for (const d of (data.drafts || []) as { id: string; adText: string | null }[]) {
         if (!d.adText) continue;
-        count++;
-        rememberCue(d.id, d.adText, 0);
+        count++; rememberCue(d.id, d.adText, 0);
         if (d.id === scene.id) setAdText(d.adText);
       }
-      setStatusMessage(`Drafted ${count} MIB-2026 cues — click Synthesize Beat or Auto-Fit.`);
-    } catch (err) {
-      setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Reel draft failed."));
-    } finally { setIsDraftingReel(false); }
+      setStatusMessage(`Drafted ${count} narration scripts.`);
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Reel draft failed.")); }
+    finally { setIsDraftingReel(false); }
   };
 
   const handleImportSrt = async (file: File) => {
-    resetPlayback();
+    setImportOpen(false); resetPlayback();
     try {
       const text = await file.text();
       const { cues, windows } = extractSilenceWindows(text, 2000, 250);
-      if (windows.length === 0) { setIsError(true); setStatusMessage("No >=2s silence gaps found in subtitle file."); return; }
+      if (windows.length === 0) { setIsError(true); setStatusMessage("No >=2s silence gaps found."); return; }
       const lang: "hi-IN" | "en-IN" = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
       const reelScenes: CueScene[] = windows.slice(0, 12).map((w, idx) => ({
         id: `srt-gap-${idx + 1}`, index: String(idx + 1).padStart(2, "0"),
-        title: `Gap ${idx + 1} · ${formatTimecode(w.startMs).slice(0, 8)}`,
-        slugline: `${file.name.toUpperCase()} · ${formatTimecode(w.startMs)}`,
-        timeOfDay: "SRT REEL", languageCode: lang,
-        defaultSpeaker: lang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm",
+        title: `Gap ${idx + 1} · ${formatTimecode(w.startMs).slice(0, 8)}`, slugline: file.name, timeOfDay: "SRT",
+        languageCode: lang, defaultSpeaker: lang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm",
         gapMs: Math.min(12000, Math.max(2000, w.usableGapMs)), startMs: w.startMs,
         adText: lang === "en-IN" ? "<whisper>In the quiet pause before the next line, the camera holds on the scene.</whisper>" : "<whisper>अगले संवाद से पहले के सन्नाटे में कैमरा दृश्य पर ठहरता है।</whisper>",
         tightAdText: lang === "en-IN" ? "<whisper>The camera holds in silence.</whisper>" : "<whisper>सन्नाटे में कैमरा ठहरता है।</whisper>",
-        actorName: "Dialogue", actorCaption: w.nextDialogue || w.prevDialogue || "(Dialogue entry)",
-        ambienceLabel: "imported srt reel", hasLocalAudio: false,
+        actorName: "Dialogue", actorCaption: w.nextDialogue || w.prevDialogue || "(Dialogue)", ambienceLabel: "srt", hasLocalAudio: false,
       }));
-      setImportedScenes(reelScenes); setActiveSceneId(reelScenes[0].id);
-      setAdText(reelScenes[0].adText); setSpeaker(reelScenes[0].defaultSpeaker);
-      setLanguageCode(lang); setTargetLang(lang === "hi-IN" ? "en-IN" : "hi-IN");
-      setGapMs(reelScenes[0].gapMs); setCbfcTrimAppliedMs(0); setPace(1.0);
+      setImportedScenes(reelScenes); setReelStates({}); setActiveSceneId(reelScenes[0].id);
+      setAdText(reelScenes[0].adText); setSpeaker(reelScenes[0].defaultSpeaker); setLanguageCode(lang);
+      setTargetLang(lang === "hi-IN" ? "en-IN" : "hi-IN"); setGapMs(reelScenes[0].gapMs); setCbfcTrimAppliedMs(0); setPace(1.0);
       await loadSceneStems(reelScenes[0].id, hasApiKey, false);
-      setIsError(false); setStatusMessage(`Parsed ${cues.length} lines → ${reelScenes.length} silence gaps.`);
-    } catch (err) {
-      setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Failed to parse SRT/VTT."));
-    } finally { if (srtInputRef.current) srtInputRef.current.value = ""; }
+      setStatusMessage(`Imported ${reelScenes.length} silence gaps from ${cues.length} dialogue lines.`);
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Failed to parse SRT/VTT.")); }
+    finally { if (srtInputRef.current) srtInputRef.current.value = ""; }
   };
 
   const handleImportClip = async (file: File) => {
-    resetPlayback(); setIsAnalyzingClip(true); setIsError(false); setStatusMessage("Analyzing dialogue timestamps via Saaras...");
+    setImportOpen(false); resetPlayback(); setIsAnalyzingClip(true); setIsError(false); setStatusMessage("Scanning dialogue timestamps...");
     try {
       const { ctx } = ensureAudioGraph();
       const decoded = await ctx.decodeAudioData((await file.arrayBuffer()).slice(0));
@@ -737,11 +591,11 @@ export function StudioShell() {
       const detectedGap = Number(data.analysis?.recommendedGapMs) || 4000;
       const uploadedScene: CueScene = {
         id: "custom-upload", index: "WAV", title: file.name.replace(/\.[^.]+$/, "").slice(0, 22) || "Uploaded Clip",
-        slugline: `CUSTOM CLIP · ${file.name.toUpperCase()}`, timeOfDay: "UPLOAD", languageCode: detectedLang,
+        slugline: file.name, timeOfDay: "AUDIO", languageCode: detectedLang,
         defaultSpeaker: detectedLang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm", gapMs: detectedGap,
         adText: detectedLang === "en-IN" ? "<whisper>In the brief silence before speech begins, the room holds still.</whisper>" : "<whisper>संवाद शुरू होने से पहले कमरे में गहरी ख़ामोशी छाई है।</whisper>",
         tightAdText: detectedLang === "en-IN" ? "<whisper>The room holds still.</whisper>" : "<whisper>कमरे में ख़ामोशी है।</whisper>",
-        actorName: "Uploaded", actorCaption: data.transcript || "(No speech detected)", ambienceLabel: "imported mix", hasLocalAudio: true,
+        actorName: "Uploaded", actorCaption: data.transcript || "(No speech detected)", ambienceLabel: "upload", hasLocalAudio: true,
       };
       customActorBufferRef.current = decoded; adBufferRef.current = null; adRawBytesRef.current = null; actorBufferRef.current = decoded;
       takeARef.current = null; takeBRef.current = null;
@@ -749,16 +603,14 @@ export function StudioShell() {
       setAdText(uploadedScene.adText); setSpeaker(uploadedScene.defaultSpeaker);
       setLanguageCode(typeof data.languageCode === "string" && VALID_LANG_SET.has(data.languageCode) ? (data.languageCode as IndicLangCode) : detectedLang);
       setTargetLang(detectedLang === "hi-IN" ? "en-IN" : "hi-IN"); setGapMs(detectedGap); setCbfcTrimAppliedMs(0); setPace(1.0);
-      setAdPeaks([]); setWavInfo(null); setActorPeaks(extractPeaks(decoded, 96)); setActorDurationMs(clipDurationMs); setSaarasCheck(null);
-      setTelemetry({ latencyMs: data.latencyMs, requestId: data.requestId ?? null, warnings: [], source: "live" });
-      setStatusMessage(`Detected ${(detectedGap / 1000).toFixed(2)}s gap (${data.words?.length ?? 0} words).`);
-    } catch (err) {
-      setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Clip import failed."));
-    } finally { setIsAnalyzingClip(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
+      setAdPeaks([]); setWavInfo(null); setActorPeaks(extractPeaks(decoded, 96)); setActorDurationMs(clipDurationMs);
+      setStatusMessage(`Detected ${(detectedGap / 1000).toFixed(2)}s gap.`);
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Clip import failed.")); }
+    finally { setIsAnalyzingClip(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
   };
 
   const handleCompileDubMatrix = async () => {
-    resetPlayback(); setIsCompilingDubs(true); setIsError(false); setStatusMessage("Compiling 6 Indian dubs against fixed silence gap...");
+    resetPlayback(); setIsCompilingDubs(true); setIsError(false); setStatusMessage("Compiling 6 Indian languages...");
     try {
       const res = await fetch("/api/dub-matrix", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -768,11 +620,9 @@ export function StudioShell() {
       if (!res.ok) throw new Error(data.error || "Dub compilation failed.");
       const rows = ((data.rows || []) as DubMatrixRow[]).map((r) => (r.error ? { ...r, error: sanitizeErrorMessage(r.error) } : r));
       setDubRows(rows);
-      const hits = rows.filter((r) => !r.error && !r.fits).length;
-      setStatusMessage(`Compiled 6 languages in ${(data.totalLatencyMs / 1000).toFixed(1)}s · ${hits} collision${hits === 1 ? "" : "s"}.`);
-    } catch (err) {
-      setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Dub matrix failed."));
-    } finally { setIsCompilingDubs(false); }
+      setStatusMessage(`Compiled 6 languages in ${(data.totalLatencyMs / 1000).toFixed(1)}s.`);
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Dub matrix failed.")); }
+    finally { setIsCompilingDubs(false); }
   };
 
   const handlePlayDubRow = async (row: DubMatrixRow) => {
@@ -786,11 +636,11 @@ export function StudioShell() {
       const src = ctx.createBufferSource(); src.buffer = decoded; src.connect(bus);
       src.onended = () => { dubSourceRef.current = null; setPlayingDubLang(null); setIsPlaying(false); };
       dubSourceRef.current = src; setPlayingDubLang(row.languageCode); setIsPlaying(true); src.start(ctx.currentTime);
-    } catch { setIsError(true); setStatusMessage(`Could not play ${row.languageCode} audio.`); }
+    } catch { setIsError(true); setStatusMessage(`Could not play ${row.languageCode}.`); }
   };
 
   const handleAutoFitDubRow = async (row: DubMatrixRow) => {
-    setFittingDubLang(row.languageCode); setIsError(false); setStatusMessage(`Auto-fitting ${row.languageCode} to ${(gapMs / 1000).toFixed(2)}s...`);
+    setFittingDubLang(row.languageCode); setIsError(false);
     try {
       const res = await fetch("/api/autofit", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -799,14 +649,23 @@ export function StudioShell() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Auto-fit failed.");
       setDubRows((prev) => prev.map((r) => r.languageCode === row.languageCode ? { ...r, text: data.finalText, durationMs: data.wav.durationMs, deltaMs: data.fit.marginMs, fits: data.fit.fits, latencyMs: data.latencyMs, requestId: data.requestId ?? null, audioBase64: data.audioBase64, autoFitted: true, error: undefined } : r));
-      setStatusMessage(`${row.languageCode}: ${(row.durationMs / 1000).toFixed(2)}s → ${(data.wav.durationMs / 1000).toFixed(2)}s.`);
-    } catch (err) {
-      setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Auto-fit failed."));
-    } finally { setFittingDubLang(null); }
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Auto-fit failed.")); }
+    finally { setFittingDubLang(null); }
   };
 
   const handleAutoFitAllColliding = async () => {
     for (const row of dubRows.filter((r) => !r.error && !r.fits)) await handleAutoFitDubRow(row);
+  };
+
+  const handleRunProbe = async () => {
+    setIsProbing(true); setIsError(false);
+    try {
+      const res = await fetch("/api/probe", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Probe failed.");
+      setProbes((data.rows || []) as DiagnosticProbeRow[]);
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Probe failed.")); }
+    finally { setIsProbing(false); }
   };
 
   const handleAutoFit = async () => {
@@ -814,7 +673,7 @@ export function StudioShell() {
     if (adBufferRef.current && adRawBytesRef.current && wavInfo && !takeARef.current) {
       takeARef.current = { adText, pace, buffer: adBufferRef.current, rawBytes: adRawBytesRef.current.slice(0), peaks: [...adPeaks], wavInfo: { ...wavInfo }, telemetry: { ...telemetry } };
     }
-    setStatusMessage("Compiling copy & re-measuring WAV at 1.00×...");
+    setStatusMessage("Fitting script & measuring WAV at 1.00×...");
     try {
       const res = await fetch("/api/autofit", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -833,16 +692,16 @@ export function StudioShell() {
       setAdText(data.finalText); setPace(1.0); setAdPeaks(newPeaks); setWavInfo(newWavInfo); setTelemetry(newTelemetry);
       setAutoFitTrace(data.trace as AutoFitTrace); setActiveTake(takeARef.current ? "B" : null);
       rememberCue(scene.id, data.finalText, data.wav.durationMs);
-      setStatusMessage(data.fit?.fits ? `Locked at ${(data.wav.durationMs / 1000).toFixed(2)}s · A/B ready.` : `Shortened to ${(data.wav.durationMs / 1000).toFixed(2)}s.`);
-    } catch (err) {
-      setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Auto-fit failed."));
-    } finally { setIsAutoFitting(false); }
+      setReelStates((prev) => ({ ...prev, [scene.id]: { status: data.fit?.fits ? "locked" : "overrun", text: data.finalText, durationMs: data.wav.durationMs, deltaMs: gapMs - data.wav.durationMs, audioBase64: data.audioBase64 } }));
+      setStatusMessage(data.fit?.fits ? `Fits cleanly at ${(data.wav.durationMs / 1000).toFixed(2)}s.` : `Shortened to ${(data.wav.durationMs / 1000).toFixed(2)}s.`);
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Auto-fit failed.")); }
+    finally { setIsAutoFitting(false); }
   };
 
   const handleVerifyAd = async () => {
     const raw = adRawBytesRef.current;
     if (!raw) return;
-    setIsVerifyingAd(true); setIsError(false); setStatusMessage("Verifying spoken clarity...");
+    setIsVerifyingAd(true); setIsError(false); setStatusMessage("Checking spoken clarity...");
     try {
       const fd = new FormData();
       fd.append("file", new Blob([raw], { type: "audio/wav" }), "ad-beat.wav");
@@ -852,10 +711,9 @@ export function StudioShell() {
       if (!res.ok) throw new Error(data.error || "Verification failed.");
       const score = data.recall ?? { percent: 0, matched: 0, total: 0 };
       setSaarasCheck({ percent: score.percent, matched: score.matched, total: score.total, heard: data.transcript || "", latencyMs: data.latencyMs, requestId: data.requestId ?? null });
-      setStatusMessage(`Clarity verified: ${score.percent}% word recall.`);
-    } catch (err) {
-      setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Verification failed."));
-    } finally { setIsVerifyingAd(false); }
+      setStatusMessage(`Clarity: ${score.percent}% word recall.`);
+    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Verification failed.")); }
+    finally { setIsVerifyingAd(false); }
   };
 
   const handleTranslate = async () => {
@@ -868,14 +726,13 @@ export function StudioShell() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Translation failed.");
       setAdText(data.translatedText); setLanguageCode(targetLang); setSaarasCheck(null);
-      setTelemetry({ latencyMs: data.latencyMs, requestId: data.requestId ?? null, warnings: [], source: "live" });
       setStatusMessage(`Translated to ${targetLang}.`);
     } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Translation failed.")); }
     finally { setIsTranslating(false); }
   };
 
   const handleSynthesize = async () => {
-    resetPlayback(); setIsSynthesizing(true); setIsError(false); setSaarasCheck(null); setStatusMessage("Synthesizing narration...");
+    resetPlayback(); setIsSynthesizing(true); setIsError(false); setSaarasCheck(null); setStatusMessage("Generating narration...");
     try {
       const res = await fetch("/api/synthesize", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -891,7 +748,7 @@ export function StudioShell() {
       setWavInfo({ durationMs: data.wav.durationMs, sampleRate: data.wav.sampleRate, bitsPerSample: data.wav.bitsPerSample, channels: data.wav.channels, byteSize: data.bytes });
       setTelemetry({ latencyMs: data.latencyMs, requestId: data.requestId, warnings: data.warnings, source: "live" });
       rememberCue(scene.id, adText, data.wav.durationMs);
-      setStatusMessage(`Synthesized ${(data.wav.durationMs / 1000).toFixed(2)}s (${data.latencyMs} ms).`);
+      setStatusMessage(`Generated ${(data.wav.durationMs / 1000).toFixed(2)}s audio.`);
     } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Synthesis failed.")); }
     finally { setIsSynthesizing(false); }
   };
@@ -899,34 +756,24 @@ export function StudioShell() {
   const handleSimulateCbfcCut = () => {
     const res = applyCbfcCutToGap(gapMs, 1500, 2000);
     if (res.actualTrimMs === 0) return;
-    setGapMs(res.nextGapMs);
-    setCbfcTrimAppliedMs((prev) => prev + res.actualTrimMs);
-    setIsError(false);
-    setStatusMessage(`CBFC trim (-${(res.actualTrimMs / 1000).toFixed(2)}s) → gap shrunk to ${(res.nextGapMs / 1000).toFixed(2)}s.`);
+    setGapMs(res.nextGapMs); setCbfcTrimAppliedMs((prev) => prev + res.actualTrimMs);
+    setIsError(false); setStatusMessage(`CBFC cut shortened gap to ${(res.nextGapMs / 1000).toFixed(2)}s.`);
   };
 
   const handleResetCbfcCut = () => {
-    setGapMs(scene.gapMs);
-    setCbfcTrimAppliedMs(0);
-    setIsError(false);
-    setStatusMessage(`Restored original ${(scene.gapMs / 1000).toFixed(2)}s gap.`);
+    setGapMs(scene.gapMs); setCbfcTrimAppliedMs(0); setIsError(false);
+    setStatusMessage(`Restored ${(scene.gapMs / 1000).toFixed(2)}s gap.`);
   };
 
   const handleExport = async (format: "srt" | "vtt" | "json" | "wav" | "reel" | "qc" | "bench") => {
     setExportOpen(false);
     const base = `netra-${scene.id}-${languageCode.toLowerCase()}`;
     if (format === "qc") {
-      openDirectorQcCertificate({
-        scene, adText, languageCode, speaker, gapMs, fps, autoDuck, register,
-        glossaryTerms: parseGlossaryTerms(glossaryText),
-        wavInfo, saarasCheck, dubRows, cbfcTrimAppliedMs,
-      });
-      setIsError(false); setStatusMessage("Opened printable MIB-2026 Director QC Sheet.");
+      openDirectorQcCertificate({ scene, adText, languageCode, speaker, gapMs, fps, autoDuck, register, glossaryTerms: parseGlossaryTerms(glossaryText), wavInfo, saarasCheck, dubRows, cbfcTrimAppliedMs });
       return;
     }
     if (format === "bench") {
-      downloadTextFile(`${base}-sarvam-benchmark.json`, buildSarvamBenchmarkJson({ scene, languageCode, gapMs, fps, register, wavInfo, saarasCheck, dubRows }), "application/json");
-      setIsError(false); setStatusMessage("Exported cross-script timing benchmark JSON.");
+      downloadTextFile(`${base}-benchmark.json`, buildSarvamBenchmarkJson({ scene, languageCode, gapMs, fps, register, wavInfo, saarasCheck, dubRows }), "application/json");
       return;
     }
     if (format === "reel") {
@@ -940,7 +787,7 @@ export function StudioShell() {
         return { startMs, durationMs, text };
       });
       downloadTextFile("netra-full-reel-ad.srt", buildReelSrt(items), "text/plain;charset=utf-8");
-      setIsError(false); setStatusMessage(`Exported full reel (${items.length} cues).`);
+      setStatusMessage(`Exported ${items.length} cues to .SRT.`);
       return;
     }
     if (format === "wav") {
@@ -948,7 +795,7 @@ export function StudioShell() {
       try {
         const mix = await renderMixdownWav({ adBuffer: adBufferRef.current, actorBuffer: actorBufferRef.current, actorOffsetMs, mode, autoDuck, targetSampleRate: 48000 });
         downloadBlob(`${base}-mix.wav`, mix.blob);
-        setStatusMessage(`Exported 48 kHz master · ${mix.approxLufs} LUFS · ${mix.peakDbfs} dBFS peak.`);
+        setStatusMessage(`Exported 48 kHz master (${mix.approxLufs} LUFS).`);
       } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "WAV export failed.")); }
       finally { setIsExportingWav(false); }
       return;
@@ -957,98 +804,118 @@ export function StudioShell() {
     if (format === "srt") downloadTextFile(`${base}.srt`, buildSrt(payload), "text/plain;charset=utf-8");
     else if (format === "vtt") downloadTextFile(`${base}.vtt`, buildVtt(payload), "text/vtt;charset=utf-8");
     else downloadTextFile(`${base}.receipt.json`, buildComplianceReceipt(payload), "application/json");
-    setIsError(false); setStatusMessage(`Exported ${base}.${format === "json" ? "receipt.json" : format}`);
   };
 
   const complianceChecks = [
     { label: "§2(v) Silence-gap fit", pass: adDurationMs > 0 ? fits : null },
-    { label: "§3.2(i) Non-speech cues", pass: lint.hasNonSpeechCue },
+    { label: "§3.2(i) Expressive cues", pass: lint.hasNonSpeechCue },
     { label: "§3.2(vi) Mixed-case SDH", pass: lint.isMixedCase },
-    { label: "Preflight tag hygiene", pass: lint.valid },
+    { label: "Tag syntax check", pass: lint.valid },
   ];
   const hasAB = Boolean(takeARef.current && takeBRef.current);
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-canvas text-ink lg:overflow-hidden">
-      <header className="h-[48px] shrink-0 bg-panel border-b border-line px-4 flex items-center justify-between gap-4">
-        <Link href="/" className="flex items-center gap-2.5 min-w-0 hover:opacity-90 transition-opacity" title="Back to NETRA Overview">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" className="shrink-0">
-            <rect x="1" y="1" width="16" height="16" rx="3" fill="#18181b" stroke="#323238" />
-            <circle cx="9" cy="9" r="4.2" fill="none" stroke="#d99b26" strokeWidth="1.4" />
-            <circle cx="9" cy="9" r="1.2" fill="#d99b26" />
-          </svg>
-          <span className="font-semibold tracking-[-0.02em] text-[14px]">NETRA</span>
-          <span className="hidden sm:inline font-mono text-[9.5px] tracking-[0.06em] text-tally bg-tally/10 border border-tally/30 px-1.5 py-0.5 rounded-[3px]">
-            MIB-2026
-          </span>
+      {/* Hidden file pickers */}
+      <input ref={fileInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportClip(f); }} />
+      <input ref={srtInputRef} type="file" accept=".srt,.vtt,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportSrt(f); }} />
+      <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleLoadVideo(f); }} />
+
+      {/* Clean single top bar */}
+      <header className="h-[54px] shrink-0 bg-panel border-b border-line px-5 flex items-center justify-between gap-4">
+        <Link href="/" className="flex items-center gap-2.5 hover:opacity-80 transition-opacity">
+          <span className="w-2.5 h-2.5 rounded-full bg-tally" />
+          <span className="font-semibold tracking-[-0.02em] text-[15px]">NETRA</span>
         </Link>
 
-        <nav aria-label="Workspace" className="flex items-center bg-well border border-line rounded-[4px] p-0.5 text-[12px]">
-          <button
-            type="button"
-            onClick={() => setWorkspaceTab("stage")}
-            className={`btn-detent px-3 py-1 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer ${workspaceTab === "stage" ? "bg-raised text-ink border border-line-strong font-medium" : "text-ink-muted hover:text-ink border border-transparent"}`}
-          >
-            <Monitor className="w-3.5 h-3.5" /> Master Console
-          </button>
-          <button
-            type="button"
-            onClick={() => setWorkspaceTab("dubs")}
-            className={`btn-detent px-3 py-1 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer ${workspaceTab === "dubs" ? "bg-raised text-tally border border-tally/40 font-medium" : "text-ink-muted hover:text-ink border border-transparent"}`}
-          >
-            <Globe2 className="w-3.5 h-3.5" /> Pan-India Dubs
-          </button>
-          <button
-            type="button"
-            onClick={() => setWorkspaceTab("lab")}
-            className={`btn-detent px-3 py-1 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer ${workspaceTab === "lab" ? "bg-raised text-pass border border-pass/40 font-medium" : "text-ink-muted hover:text-ink border border-transparent"}`}
-          >
-            <Activity className="w-3.5 h-3.5" /> Telemetry Lab
-          </button>
+        <nav aria-label="Workspace" className="flex items-center gap-1 h-full">
+          {([
+            ["stage", "Studio"],
+            ["dubs", "Languages"],
+            ["lab", "Diagnostics"],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setWorkspaceTab(id)}
+              className={`h-full px-3.5 text-[13px] font-medium border-b-2 transition-colors cursor-pointer ${
+                workspaceTab === id ? "border-ink text-ink" : "border-transparent text-ink-muted hover:text-ink"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </nav>
 
-        <div className="flex items-center gap-2 relative">
-          <span className="hidden md:inline-flex items-center gap-1.5 font-mono text-[10px] text-ink-muted px-2 py-1">
-            <span className={`w-1.5 h-1.5 rounded-full ${isPlaying ? "bg-tally tally-live" : hasApiKey ? "bg-pass" : "bg-ink-faint"}`} />
-            {isPlaying ? "ON AIR" : hasApiKey ? "LIVE" : "DEMO"}
-          </span>
-
+        <div className="flex items-center gap-2">
+          {/* Unified Import menu (replaces 5 sidebar buttons) */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setExportOpen((v) => !v)}
-              className="btn-detent h-[28px] px-2.5 rounded-[4px] bg-raised border border-line hover:border-line-strong text-[12px] text-ink inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => { setImportOpen((v) => !v); setExportOpen(false); }}
+              className="btn-detent h-[32px] px-3 rounded-full bg-well hover:bg-line text-[12.5px] font-medium text-ink inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {isExportingWav ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-ink-muted" />}
+              {isAnalyzingClip || isDraftingReel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+              Import
+            </button>
+            {importOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setImportOpen(false)} />
+                <div className="absolute right-0 mt-2 w-[236px] z-40 bg-panel border border-line rounded-[10px] shadow-xl py-1.5 text-[12.5px]">
+                  <button type="button" onClick={() => { setImportOpen(false); videoInputRef.current?.click(); }} className="w-full text-left px-3.5 py-2 hover:bg-well flex items-center gap-2.5 cursor-pointer">
+                    <Film className="w-4 h-4 text-tally" /> Film Clip (.MP4 · Local)
+                  </button>
+                  <button type="button" onClick={() => { setImportOpen(false); srtInputRef.current?.click(); }} className="w-full text-left px-3.5 py-2 hover:bg-well flex items-center gap-2.5 cursor-pointer">
+                    <FileText className="w-4 h-4 text-ink-muted" /> Dialogue Subtitles (.SRT)
+                  </button>
+                  <button type="button" disabled={!hasApiKey} onClick={() => { setImportOpen(false); fileInputRef.current?.click(); }} className="w-full text-left px-3.5 py-2 hover:bg-well disabled:opacity-40 flex items-center gap-2.5 cursor-pointer">
+                    <Upload className="w-4 h-4 text-ink-muted" /> Audio Clip (≤30s)
+                  </button>
+                  <div className="my-1 h-px bg-line" />
+                  <button type="button" onClick={handleLoadFeatureReel} className="w-full text-left px-3.5 py-2 hover:bg-well flex items-center gap-2.5 cursor-pointer">
+                    <Clapperboard className="w-4 h-4 text-ink-muted" /> Load 6-Cue Feature Reel
+                  </button>
+                  <button type="button" disabled={!hasApiKey || isDraftingReel} onClick={() => void handleDraftReel()} className="w-full text-left px-3.5 py-2 hover:bg-well disabled:opacity-40 flex items-center gap-2.5 cursor-pointer">
+                    <Sparkles className="w-4 h-4 text-pass" /> Auto-Draft Reel Scripts
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Unified Export menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => { setExportOpen((v) => !v); setImportOpen(false); }}
+              className="btn-detent h-[32px] px-3.5 rounded-full bg-ink text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer"
+            >
+              {isExportingWav ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
               Export
-              <ChevronDown className="w-3 h-3 text-ink-faint" />
+              <ChevronDown className="w-3 h-3 opacity-75" />
             </button>
             {exportOpen && (
               <>
                 <div className="fixed inset-0 z-30" onClick={() => setExportOpen(false)} />
-                <div className="absolute right-0 mt-1.5 w-[224px] z-40 bg-panel border border-line-strong rounded-[5px] shadow-2xl py-1 text-[12px]">
-                  <button type="button" disabled={!wavInfo && !actorDurationMs} onClick={() => void handleExport("wav")} className="w-full text-left px-3 py-1.5 hover:bg-raised disabled:opacity-40 flex justify-between items-center cursor-pointer">
-                    <span className="text-tally font-medium">48 kHz Master Mix</span><span className="font-mono text-[10px] text-ink-faint">.WAV</span>
+                <div className="absolute right-0 mt-2 w-[230px] z-40 bg-panel border border-line rounded-[10px] shadow-xl py-1.5 text-[12.5px]">
+                  <button type="button" disabled={!wavInfo && !actorDurationMs} onClick={() => void handleExport("wav")} className="w-full text-left px-3.5 py-2 hover:bg-well disabled:opacity-40 flex justify-between items-center cursor-pointer">
+                    <span className="font-medium text-ink">Master Audio (48 kHz)</span><span className="font-mono text-[10.5px] text-ink-faint">.WAV</span>
                   </button>
-                  <button type="button" onClick={() => void handleExport("qc")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
-                    <span className="text-pass font-medium">Director QC Sheet</span><span className="font-mono text-[10px] text-ink-faint">PDF</span>
-                  </button>
-                  <div className="my-1 h-px bg-line" />
-                  <button type="button" onClick={() => void handleExport("srt")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
-                    <span>Current Scene</span><span className="font-mono text-[10px] text-ink-faint">.SRT</span>
-                  </button>
-                  <button type="button" onClick={() => void handleExport("vtt")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
-                    <span>Web Caption</span><span className="font-mono text-[10px] text-ink-faint">.VTT</span>
-                  </button>
-                  <button type="button" onClick={() => void handleExport("json")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
-                    <span>MIB-2026 Receipt</span><span className="font-mono text-[10px] text-ink-faint">.JSON</span>
+                  <button type="button" onClick={() => void handleExport("qc")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
+                    <span className="font-medium text-pass">Director Sign-Off</span><span className="font-mono text-[10.5px] text-ink-faint">PDF</span>
                   </button>
                   <div className="my-1 h-px bg-line" />
-                  <button type="button" onClick={() => void handleExport("reel")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
-                    <span>Full Reel ({allScenes.length} cues)</span><span className="font-mono text-[10px] text-ink-faint">.SRT</span>
+                  <button type="button" onClick={() => void handleExport("reel")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
+                    <span>Full Reel ({allScenes.filter((c) => !c.isSongLock).length} cues)</span><span className="font-mono text-[10.5px] text-ink-faint">.SRT</span>
                   </button>
-                  <button type="button" onClick={() => void handleExport("bench")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
-                    <span>Timing Benchmark</span><span className="font-mono text-[10px] text-ink-faint">.JSON</span>
+                  <button type="button" onClick={() => void handleExport("vtt")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
+                    <span>Web Captions</span><span className="font-mono text-[10.5px] text-ink-faint">.VTT</span>
+                  </button>
+                  <button type="button" onClick={() => void handleExport("json")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
+                    <span>Compliance Receipt</span><span className="font-mono text-[10.5px] text-ink-faint">.JSON</span>
+                  </button>
+                  <button type="button" onClick={() => void handleExport("bench")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
+                    <span>Timing Benchmark</span><span className="font-mono text-[10.5px] text-ink-faint">.JSON</span>
                   </button>
                 </div>
               </>
@@ -1057,38 +924,17 @@ export function StudioShell() {
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[216px_1fr_316px]">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[216px_1fr_328px]">
+        {/* Calm Left Scene List */}
         <aside className="hidden lg:flex flex-col justify-between bg-panel border-r border-line overflow-y-auto">
-          <div className="p-3 flex flex-col gap-3">
-            <div className="flex items-center justify-between px-1.5">
-              <span className="text-[11px] font-medium text-ink-muted">
-                {importedScenes.length ? `Imported Reel (${importedScenes.length})` : "Scene Reel"}
+          <div className="p-3.5 flex flex-col gap-2">
+            <div className="flex items-center justify-between px-2 pb-1">
+              <span className="text-[11.5px] font-semibold text-ink-muted">
+                {importedScenes.length ? `Reel (${importedScenes.length})` : "Scenes"}
               </span>
               {importedScenes.length > 0 && (
-                <button type="button" onClick={() => { setImportedScenes([]); handleSelectScene(SCENE_CUES[0].id); }} className="font-mono text-[10px] text-ink-faint hover:text-ink cursor-pointer">
+                <button type="button" onClick={() => { setImportedScenes([]); setReelStates({}); handleSelectScene(SCENE_CUES[0].id); }} className="text-[11px] text-ink-faint hover:text-ink cursor-pointer">
                   Reset
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <button
-                type="button"
-                disabled={!hasApiKey || isMasteringReel}
-                onClick={() => void handleMasterEntireReel()}
-                className={`btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-pass/15 border border-pass/45 text-pass hover:bg-pass/22 disabled:opacity-40 font-mono text-[10.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer ${isMasteringReel ? "scan-overlay" : ""}`}
-                title="Batch synthesize & Auto-Fit every cue in this reel at 1.00× (skips Song Lock Zones)"
-              >
-                {isMasteringReel ? <Loader2 className="w-3 h-3 animate-spin" /> : <Layers className="w-3 h-3" />}
-                {isMasteringReel ? `Mastering ${masterProgress}...` : `Master Reel (${allScenes.length})`}
-              </button>
-              {importedScenes.length === 0 && (
-                <button
-                  type="button"
-                  onClick={handleLoadFeatureReel}
-                  className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-well border border-line hover:border-tally/50 text-ink-muted hover:text-ink font-mono text-[10px] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Clapperboard className="w-3 h-3 text-tally" /> Load 6-Cue Film Reel
                 </button>
               )}
             </div>
@@ -1098,75 +944,56 @@ export function StudioShell() {
                 const active = c.id === activeSceneId;
                 const st = reelStates[c.id]?.status ?? (c.isSongLock ? "song-protected" : "idle");
                 return (
-                  <button key={c.id} type="button" onClick={() => handleSelectScene(c.id)} className={`btn-detent relative w-full text-left px-2.5 py-2 rounded-[4px] border cursor-pointer ${active ? "bg-raised border-line-strong text-ink" : "bg-transparent border-transparent text-ink-muted hover:bg-raised/60 hover:text-ink"}`}>
-                    <span aria-hidden="true" className={`absolute left-0 top-2 bottom-2 w-[2px] rounded-r bg-tally transition-opacity ${active ? "opacity-100" : "opacity-0"}`} />
-                    <div className="flex items-center justify-between font-mono text-[9.5px] tabular-nums gap-1">
-                      <span className={active ? "text-tally" : "text-ink-faint"}>{c.index} · {c.isSongLock ? "SONG" : c.languageCode}</span>
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => handleSelectScene(c.id)}
+                    className={`btn-detent w-full text-left px-3 py-2.5 rounded-[8px] cursor-pointer transition-colors ${
+                      active ? "bg-well text-ink" : "text-ink-muted hover:bg-raised hover:text-ink"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-[13px] truncate ${active ? "font-semibold" : "font-medium"}`}>{c.title}</span>
                       {st === "locked" ? (
-                        <span className="text-pass">LOCKED</span>
+                        <span className="w-2 h-2 rounded-full bg-pass shrink-0" title="Fits silence gap" />
                       ) : st === "compiling" ? (
-                        <span className="text-tally">FIT...</span>
+                        <Loader2 className="w-3 h-3 animate-spin text-tally shrink-0" />
                       ) : st === "song-protected" ? (
-                        <span className="text-tally">MUTED</span>
+                        <Music className="w-3 h-3 text-tally shrink-0" />
                       ) : st === "overrun" ? (
-                        <span className="text-fail">OVER</span>
-                      ) : (
-                        <span className="text-ink-faint">{(c.gapMs / 1000).toFixed(2)}s</span>
-                      )}
+                        <span className="w-2 h-2 rounded-full bg-fail shrink-0" title="Overlaps actor" />
+                      ) : null}
                     </div>
-                    <div className="text-[12px] font-medium mt-0.5 truncate">{c.title}</div>
+                    <div className="font-mono text-[10.5px] text-ink-faint mt-0.5 tabular-nums">
+                      {c.isSongLock ? "Song protected" : `${(c.gapMs / 1000).toFixed(2)}s gap · ${c.languageCode.split("-")[0].toUpperCase()}`}
+                    </div>
                   </button>
                 );
               })}
             </div>
           </div>
 
-          <div className="p-3 border-t border-line flex flex-col gap-1.5">
-            <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-ink-faint px-1 mb-0.5">Import Media</span>
-            <input ref={fileInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportClip(f); }} />
-            <input ref={srtInputRef} type="file" accept=".srt,.vtt,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportSrt(f); }} />
-            <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleLoadVideo(f); }} />
-
-            <button type="button" onClick={() => videoInputRef.current?.click()} className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-line-strong text-[11.5px] flex items-center gap-2 cursor-pointer">
-              <Film className="w-3.5 h-3.5 text-tally" /> {videoName ? "Swap Video Clip" : "Film Clip (.MP4)"}
-            </button>
-            <button type="button" disabled={!hasApiKey || isDraftingReel} onClick={() => void handleDraftReel()} className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-pass/50 disabled:opacity-40 text-[11.5px] flex items-center gap-2 cursor-pointer">
-              {isDraftingReel ? <Loader2 className="w-3.5 h-3.5 animate-spin text-pass" /> : <Sparkles className="w-3.5 h-3.5 text-pass" />}
-              {isDraftingReel ? "Drafting Reel..." : "Auto-Draft Reel AD"}
-            </button>
-            <button type="button" onClick={() => srtInputRef.current?.click()} className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-line-strong text-[11.5px] flex items-center gap-2 cursor-pointer">
-              <FileText className="w-3.5 h-3.5 text-ink-faint" /> Dialogue .SRT / .VTT
-            </button>
-            <button type="button" disabled={!hasApiKey || isAnalyzingClip} onClick={() => fileInputRef.current?.click()} className={`btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-line-strong disabled:opacity-40 text-[11.5px] flex items-center gap-2 cursor-pointer ${isAnalyzingClip ? "scan-overlay" : ""}`}>
-              {isAnalyzingClip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5 text-ink-faint" />}
-              {isAnalyzingClip ? "Scanning Audio..." : "Audio Clip (≤30s)"}
+          <div className="p-3.5 border-t border-line">
+            <button
+              type="button"
+              disabled={!hasApiKey || isMasteringReel}
+              onClick={() => void handleMasterEntireReel()}
+              className="btn-detent w-full py-2 px-3 rounded-full bg-well hover:bg-line text-ink text-[12px] font-medium disabled:opacity-40 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {isMasteringReel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Layers className="w-3.5 h-3.5 text-ink-muted" />}
+              {isMasteringReel ? `Mastering ${masterProgress}...` : `Master All (${allScenes.length})`}
             </button>
           </div>
         </aside>
 
+        {/* Center Workspace */}
         <main className="flex flex-col min-w-0 min-h-0 bg-canvas">
           {workspaceTab === "lab" ? (
             <TelemetryLabPanel
-              dubRows={dubRows}
-              gapMs={gapMs}
-              hasApiKey={hasApiKey}
-              probes={probes}
-              isProbing={isProbing}
+              dubRows={dubRows} gapMs={gapMs} hasApiKey={hasApiKey} probes={probes} isProbing={isProbing}
               onRunProbe={() => void handleRunProbe()}
               onExportReport={() => {
-                downloadTextFile(
-                  `netra-${scene.id}-telemetry-lab.json`,
-                  JSON.stringify(
-                    {
-                      benchmark: JSON.parse(buildSarvamBenchmarkJson({ scene, languageCode, gapMs, fps, register, wavInfo, saarasCheck, dubRows })),
-                      expressiveProbes: probes,
-                    },
-                    null,
-                    2
-                  ),
-                  "application/json"
-                );
-                setStatusMessage("Exported full Telemetry Lab diagnostic report JSON.");
+                downloadTextFile(`netra-${scene.id}-diagnostics.json`, JSON.stringify({ benchmark: JSON.parse(buildSarvamBenchmarkJson({ scene, languageCode, gapMs, fps, register, wavInfo, saarasCheck, dubRows })), expressiveProbes: probes }, null, 2), "application/json");
               }}
             />
           ) : workspaceTab === "dubs" ? (
@@ -1177,25 +1004,18 @@ export function StudioShell() {
               onPlayRow={(row) => void handlePlayDubRow(row)} onAutoFitRow={(row) => void handleAutoFitDubRow(row)}
               onAutoFitAllColliding={() => void handleAutoFitAllColliding()}
               onExportPack={() => {
-                const report = {
-                  standard: "MIB-2026-AD-DUB-MATRIX", scene: scene.title, fixedGapMs: gapMs,
-                  exportedAt: new Date().toISOString(),
-                  languages: dubRows.map(({ audioBase64: _audio, ...meta }) => meta),
-                };
-                downloadTextFile(`netra-${scene.id}-dub-pack.json`, JSON.stringify(report, null, 2), "application/json");
-                setStatusMessage("Exported 6-language dub report.");
+                downloadTextFile(`netra-${scene.id}-dubs.json`, JSON.stringify({ scene: scene.title, fixedGapMs: gapMs, languages: dubRows.map(({ audioBase64: _a, ...m }) => m) }, null, 2), "application/json");
               }}
             />
           ) : (
             <>
               {scene.isSongLock && (
-                <div className="shrink-0 px-4 py-2 bg-tally/12 border-b border-tally/35 flex items-center justify-between gap-2 font-mono text-[10.5px] text-tally">
-                  <span className="inline-flex items-center gap-2">
-                    <Music className="w-3.5 h-3.5 shrink-0" />
-                    SONG / LYRICS LOCK ZONE — MIB-2026 §3.2(iii) suppresses AD over vocals (auto-skipped in Reel Master &amp; .SRT)
-                  </span>
+                <div className="shrink-0 px-5 py-2 bg-tally/10 border-b border-tally/25 text-[12px] text-tally font-medium flex items-center gap-2">
+                  <Music className="w-3.5 h-3.5 shrink-0" />
+                  Song &amp; lyrics active — narration is suppressed here per MIB-2026 guidelines.
                 </div>
               )}
+
               <StageMonitor
                 scene={scene} mode={mode} onChangeMode={setMode} fps={fps} analyser={analyserNode}
                 adText={adText} adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} totalMs={totalMs}
@@ -1205,34 +1025,43 @@ export function StudioShell() {
                 onPickVideo={() => videoInputRef.current?.click()}
               />
 
-              <div className="h-[44px] shrink-0 bg-panel px-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0">
-                  <button type="button" onClick={togglePlay} className="btn-detent h-[28px] px-3.5 rounded-[4px] bg-ink text-[#09090a] font-medium text-[12px] flex items-center gap-1.5 hover:opacity-90 cursor-pointer shrink-0">
-                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {/* Clean slim transport bar */}
+              <div className="h-[48px] shrink-0 bg-panel border-t border-line px-5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    type="button"
+                    onClick={togglePlay}
+                    className="btn-detent h-[32px] px-4 rounded-full bg-ink text-white font-medium text-[12.5px] inline-flex items-center gap-1.5 hover:opacity-90 cursor-pointer shrink-0"
+                  >
+                    {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 fill-current" />}
                     {isPlaying ? "Pause" : "Play"}
                   </button>
-                  <button type="button" onClick={resetPlayback} className="btn-detent h-[28px] w-[28px] rounded-[4px] bg-raised border border-line text-ink-muted hover:text-ink hover:border-line-strong flex items-center justify-center cursor-pointer shrink-0" aria-label="Return to zero">
+                  <button
+                    type="button"
+                    onClick={resetPlayback}
+                    className="btn-detent h-[32px] w-[32px] rounded-full bg-well hover:bg-line text-ink-muted hover:text-ink flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Restart"
+                  >
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
-                  <span className="ml-1.5 font-mono text-[11.5px] text-ink-muted tabular-nums shrink-0">{formatSmpte(elapsedMs, fps)}</span>
+                  <span className="font-mono text-[12px] text-ink-muted tabular-nums ml-1">{formatSmpte(elapsedMs, fps)}</span>
                   <PeakMeter analyser={analyserNode} isPlaying={isPlaying} muted={mode === "sdh"} />
-                  {mode === "sdh" && (
-                    <span className="inline-flex items-center gap-1 ml-1 font-mono text-[10px] text-ink-faint border border-line px-1.5 py-0.5 rounded-[2px]">
-                      <VolumeX className="w-3 h-3" /> MUTED
-                    </span>
-                  )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 shrink-0">
                   {hasAB && (
-                    <div className="inline-flex items-center bg-well border border-line rounded-[4px] p-0.5 font-mono text-[10.5px]">
-                      <button type="button" onClick={() => switchTake("A")} className={`btn-detent px-2 py-0.5 rounded-[3px] cursor-pointer ${activeTake === "A" ? "bg-fail/20 text-fail border border-fail/40" : "text-ink-muted hover:text-ink border border-transparent"}`}>A · Before</button>
-                      <button type="button" onClick={() => switchTake("B")} className={`btn-detent px-2 py-0.5 rounded-[3px] cursor-pointer ${activeTake === "B" ? "bg-pass/20 text-pass border border-pass/40" : "text-ink-muted hover:text-ink border border-transparent"}`}>B · After</button>
+                    <div className="inline-flex bg-well rounded-full p-0.5 text-[11.5px] font-medium">
+                      <button type="button" onClick={() => switchTake("A")} className={`px-2.5 py-0.5 rounded-full cursor-pointer ${activeTake === "A" ? "bg-panel text-fail shadow-xs" : "text-ink-muted hover:text-ink"}`}>Before</button>
+                      <button type="button" onClick={() => switchTake("B")} className={`px-2.5 py-0.5 rounded-full cursor-pointer ${activeTake === "B" ? "bg-panel text-pass shadow-xs" : "text-ink-muted hover:text-ink"}`}>After</button>
                     </div>
                   )}
-                  <div className={`font-mono text-[10.5px] font-medium px-2.5 py-1 rounded-[3px] border tabular-nums transition-colors ${adDurationMs === 0 ? "border-line text-ink-faint bg-well" : fits ? "border-pass/45 text-pass bg-pass/10" : "border-fail/55 text-fail bg-fail/15"}`}>
-                    {adDurationMs === 0 ? "NO AUDIO" : fits ? `LOCKED · +${(deltaMs / 1000).toFixed(2)}s` : `OVERRUN · +${(Math.abs(deltaMs) / 1000).toFixed(2)}s`}
-                  </div>
+                  <span
+                    className={`text-[12px] font-medium px-3 py-1 rounded-full tabular-nums ${
+                      adDurationMs === 0 ? "bg-well text-ink-faint" : fits ? "bg-pass/12 text-pass" : "bg-fail/12 text-fail"
+                    }`}
+                  >
+                    {adDurationMs === 0 ? "No audio" : fits ? `Fits · +${(deltaMs / 1000).toFixed(2)}s` : `Overlaps by ${(Math.abs(deltaMs) / 1000).toFixed(2)}s`}
+                  </span>
                 </div>
               </div>
 
@@ -1243,12 +1072,13 @@ export function StudioShell() {
                 recommendedPace={recommendedPace} cbfcTrimAppliedMs={cbfcTrimAppliedMs}
                 onSimulateCbfcCut={handleSimulateCbfcCut} onResetCbfcCut={handleResetCbfcCut}
                 onSeek={handleSeek} onAutoFit={() => void handleAutoFit()}
-                onApplyAutoPace={() => { setPace(recommendedPace); setIsError(false); setStatusMessage(`Pace set to ${recommendedPace.toFixed(2)}× — click Synthesize.`); }}
+                onApplyAutoPace={() => { setPace(recommendedPace); setStatusMessage(`Pace set to ${recommendedPace.toFixed(2)}×.`); }}
               />
             </>
           )}
         </main>
 
+        {/* Clean Right Script Panel */}
         <InspectorRail
           adText={adText} onChangeText={setAdText} languageCode={languageCode} targetLang={targetLang} onChangeTargetLang={setTargetLang}
           isTranslating={isTranslating} onTranslate={() => void handleTranslate()} speaker={speaker}
@@ -1258,8 +1088,8 @@ export function StudioShell() {
           lint={lint} wavInfo={wavInfo} telemetry={telemetry} saarasCheck={saarasCheck} complianceChecks={complianceChecks}
           isOverflow={isOverflow} isAutoFitting={isAutoFitting} isVerifyingAd={isVerifyingAd} canVerifyAd={Boolean(wavInfo)}
           onVerifyAd={() => void handleVerifyAd()} statusMessage={statusMessage} isError={isError}
-          isSynthesizing={isSynthesizing} hasApiKey={hasApiKey && !scene.isSongLock} onSynthesize={() => void handleSynthesize()}
-          onAutoFit={() => void handleAutoFit()}
+          isSynthesizing={isSynthesizing} hasApiKey={hasApiKey && !scene.isSongLock}
+          onSynthesize={() => void handleSynthesize()} onAutoFit={() => void handleAutoFit()}
         />
       </div>
     </div>
