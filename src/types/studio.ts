@@ -1,4 +1,6 @@
 export type ViewMode = "master" | "blindfold" | "sdh" | "theater";
+export type FrameRate = 24 | 25 | 23.976;
+export type TranslationRegister = "formal" | "modern-colloquial";
 
 export interface CueScene {
   id: string;
@@ -81,6 +83,8 @@ export interface DubMatrixRow {
   latencyMs: number;
   requestId: string | null;
   audioBase64: string;
+  expansionPct?: number | null;
+  lockedTerms?: number;
   autoFitted?: boolean;
   error?: string;
 }

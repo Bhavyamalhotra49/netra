@@ -97,3 +97,18 @@ declare module "../sarvam/ttsClient.mjs" {
   }
   export function synthesizeExpressiveBeat(input: SynthesizeInput): Promise<SynthesizeOutput>;
 }
+
+declare module "../audio/broadcastCore.mjs" {
+  export interface GlossaryEntry { token: string; term: string; }
+  export function parseGlossaryTerms(raw: string | string[]): string[];
+  export function protectGlossary(text: string, terms: string | string[]): { protectedText: string; map: GlossaryEntry[] };
+  export function restoreGlossary(text: string, map: GlossaryEntry[]): string;
+  export function formatSmpte(ms: number, fps?: 24 | 25 | 23.976): string;
+}
+declare module "@/audio/broadcastCore.mjs" {
+  export interface GlossaryEntry { token: string; term: string; }
+  export function parseGlossaryTerms(raw: string | string[]): string[];
+  export function protectGlossary(text: string, terms: string | string[]): { protectedText: string; map: GlossaryEntry[] };
+  export function restoreGlossary(text: string, map: GlossaryEntry[]): string;
+  export function formatSmpte(ms: number, fps?: 24 | 25 | 23.976): string;
+}

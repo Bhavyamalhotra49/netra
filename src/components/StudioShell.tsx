@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Download, FileText, Film, Globe2, Loader2, Monitor, Pause, Play, RotateCcw, Sparkles, Upload, VolumeX } from "lucide-react";
+import { formatSmpte, parseGlossaryTerms } from "@/audio/broadcastCore.mjs";
 import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
 import { EntryLauncher } from "@/components/EntryLauncher";
@@ -14,9 +15,9 @@ import { buildComplianceReceipt, buildReelSrt, buildSrt, buildVtt, downloadTextF
 import { VALID_LANG_SET, type IndicLangCode } from "@/lib/sarvam/markup";
 import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 import { SCENE_CUES } from "@/lib/scenes";
-import { downloadBlob, renderMixdownWav } from "@/lib/wavMixdown";
+import { downloadBlob, extractAudioWavFromMedia, renderMixdownWav } from "@/lib/wavMixdown";
 import { base64ToArrayBuffer, extractPeaks, formatTimecode, lintBeatClient, parseWavHeader } from "@/lib/wavPeaks";
-import type { AutoFitTrace, CueScene, DubMatrixRow, SaarasCheck, SynthesisTelemetry, ViewMode, WavHeaderInfo } from "@/types/studio";
+import type { AutoFitTrace, CueScene, DubMatrixRow, FrameRate, SaarasCheck, SynthesisTelemetry, TranslationRegister, ViewMode, WavHeaderInfo } from "@/types/studio";
 
 const MODES: { id: ViewMode; label: string; key: string }[] = [
   { id: "master", label: "Master", key: "1" },
@@ -80,6 +81,10 @@ export function StudioShell() {
   const [targetLang, setTargetLang] = useState<IndicLangCode>("en-IN");
   const [gapMs, setGapMs] = useState(scene.gapMs);
   const [pace, setPace] = useState(1.0);
+  const [fps, setFps] = useState<FrameRate>(24);
+  const [autoDuck, setAutoDuck] = useState(true);
+  const [register, setRegister] = useState<TranslationRegister>("formal");
+  const [glossaryText, setGlossaryText] = useState("Varanasi, Ritu");
 
   const [hasApiKey, setHasApiKey] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
@@ -269,7 +274,17 @@ export function StudioShell() {
     if (actorBuf) {
       const actorStartMs = actorOffsetMs;
       if (clampedOffset < actorStartMs + actorBuf.duration * 1000) {
-        const actorGain = ctx.createGain(); actorGain.gain.value = mode === "sdh" ? 0 : mode === "theater" ? 0.52 : 0.95;
+        const actorGain = ctx.createGain();
+        const baseActorGain = mode === "sdh" ? 0 : mode === "theater" ? 0.52 : 0.95;
+        if (autoDuck && adBuf && mode !== "sdh" && actorStartMs < adBuf.duration * 1000 && clampedOffset < adBuf.duration * 1000) {
+          const duckGain = baseActorGain * 0.355;
+          const releaseInSec = Math.max(0, (adBuf.duration * 1000 - clampedOffset) / 1000);
+          actorGain.gain.setValueAtTime(duckGain, now);
+          actorGain.gain.setValueAtTime(duckGain, now + releaseInSec);
+          actorGain.gain.linearRampToValueAtTime(baseActorGain, now + releaseInSec + 0.16);
+        } else {
+          actorGain.gain.value = baseActorGain;
+        }
         const src = ctx.createBufferSource(); src.buffer = actorBuf;
         src.connect(actorGain).connect(bus);
         if (clampedOffset < actorStartMs) src.start(now + (actorStartMs - clampedOffset) / 1000, 0);
@@ -367,7 +382,7 @@ export function StudioShell() {
     };
   }, [videoUrl]);
 
-  const handleLoadVideo = (file: File) => {
+  const handleLoadVideo = async (file: File) => {
     resetPlayback();
     if (videoUrl) URL.revokeObjectURL(videoUrl);
     const nextUrl = URL.createObjectURL(file);
@@ -376,8 +391,73 @@ export function StudioShell() {
     setShowLauncher(false);
     setWorkspaceTab("stage");
     setIsError(false);
-    setStatusMessage(`Video synced: ${file.name} — press Play to audition with AD.`);
-    if (videoInputRef.current) videoInputRef.current.value = "";
+
+    if (!hasApiKey) {
+      setStatusMessage(`Local proxy loaded: ${file.name} (0 video bytes uploaded).`);
+      if (videoInputRef.current) videoInputRef.current.value = "";
+      return;
+    }
+
+    setIsAnalyzingClip(true);
+    setStatusMessage("Air-gapped proxy: extracting 16 kHz audio locally & scanning dialogue gaps...");
+    try {
+      const { ctx } = ensureAudioGraph();
+      const extracted = await extractAudioWavFromMedia(file, ctx, 30);
+      const fd = new FormData();
+      fd.append("file", extracted.wavBlob, "proxy-audio.wav");
+      fd.append("clipDurationMs", String(Math.min(30000, extracted.durationMs)));
+
+      const res = await fetch("/api/analyze-clip", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gap scan failed.");
+
+      const detectedLang: "hi-IN" | "en-IN" = data.languageCode === "en-IN" ? "en-IN" : "hi-IN";
+      const detectedGap = Number(data.analysis?.recommendedGapMs) || 4000;
+      const uploadedScene: CueScene = {
+        id: "custom-upload",
+        index: "MP4",
+        title: file.name.replace(/\.[^.]+$/, "").slice(0, 22) || "Film Clip",
+        slugline: `LOCAL PROXY · ${file.name.toUpperCase()}`,
+        timeOfDay: "AIR-GAPPED",
+        languageCode: detectedLang,
+        defaultSpeaker: detectedLang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm",
+        gapMs: detectedGap,
+        adText: detectedLang === "en-IN" ? "<whisper>In the quiet pause before speech begins, the frame holds steady.</whisper>" : "<whisper>संवाद शुरू होने से पहले के सन्नाटे में दृश्य स्थिर रहता है।</whisper>",
+        tightAdText: detectedLang === "en-IN" ? "<whisper>The frame holds steady.</whisper>" : "<whisper>दृश्य स्थिर रहता है।</whisper>",
+        actorName: "Film Track",
+        actorCaption: data.transcript || "(No speech detected)",
+        ambienceLabel: "local film proxy",
+        hasLocalAudio: true,
+      };
+
+      customActorBufferRef.current = extracted.audioBuffer;
+      adBufferRef.current = null;
+      adRawBytesRef.current = null;
+      actorBufferRef.current = extracted.audioBuffer;
+      takeARef.current = null;
+      takeBRef.current = null;
+      setCustomScene(uploadedScene);
+      setActiveSceneId("custom-upload");
+      setActiveTake(null);
+      setAutoFitTrace(null);
+      setAdText(uploadedScene.adText);
+      setSpeaker(uploadedScene.defaultSpeaker);
+      setLanguageCode(typeof data.languageCode === "string" && VALID_LANG_SET.has(data.languageCode) ? (data.languageCode as IndicLangCode) : detectedLang);
+      setTargetLang(detectedLang === "hi-IN" ? "en-IN" : "hi-IN");
+      setGapMs(detectedGap);
+      setPace(1.0);
+      setAdPeaks([]);
+      setWavInfo(null);
+      setActorPeaks(extractPeaks(extracted.audioBuffer, 96));
+      setActorDurationMs(extracted.durationMs);
+      setTelemetry({ latencyMs: data.latencyMs, requestId: data.requestId ?? null, warnings: [], source: "live" });
+      setStatusMessage(`0 video bytes uploaded · detected ${(detectedGap / 1000).toFixed(2)}s gap (${data.words?.length ?? 0} words).`);
+    } catch (err) {
+      setStatusMessage(`Local proxy synced (${sanitizeErrorMessage(err, "gap scan skipped")}).`);
+    } finally {
+      setIsAnalyzingClip(false);
+      if (videoInputRef.current) videoInputRef.current.value = "";
+    }
   };
 
   const handleDraftReel = async () => {
@@ -489,7 +569,7 @@ export function StudioShell() {
     try {
       const res = await fetch("/api/dub-matrix", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: adText, sourceLanguageCode: languageCode, gapMs }),
+        body: JSON.stringify({ text: adText, sourceLanguageCode: languageCode, gapMs, register, glossary: parseGlossaryTerms(glossaryText) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Dub compilation failed.");
@@ -602,7 +682,7 @@ export function StudioShell() {
   const handleTranslate = async () => {
     setIsTranslating(true); setIsError(false); setStatusMessage(`Translating to ${targetLang}...`);
     try {
-      const res = await fetch("/api/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: adText, sourceLanguageCode: languageCode, targetLanguageCode: targetLang }) });
+      const res = await fetch("/api/translate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: adText, sourceLanguageCode: languageCode, targetLanguageCode: targetLang, register, glossary: parseGlossaryTerms(glossaryText) }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Translation failed.");
       setAdText(data.translatedText); setLanguageCode(targetLang); setSaarasCheck(null);
@@ -651,9 +731,9 @@ export function StudioShell() {
     if (format === "wav") {
       setIsExportingWav(true); setIsError(false);
       try {
-        const mix = await renderMixdownWav({ adBuffer: adBufferRef.current, actorBuffer: actorBufferRef.current, actorOffsetMs, mode });
+        const mix = await renderMixdownWav({ adBuffer: adBufferRef.current, actorBuffer: actorBufferRef.current, actorOffsetMs, mode, autoDuck, targetSampleRate: 48000 });
         downloadBlob(`${base}-mix.wav`, mix.blob);
-        setStatusMessage(`Exported ${base}-mix.wav (${(mix.durationMs / 1000).toFixed(2)}s PCM).`);
+        setStatusMessage(`Exported 48 kHz master · ${mix.approxLufs} LUFS · ${mix.peakDbfs} dBFS peak.`);
       } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "WAV export failed.")); }
       finally { setIsExportingWav(false); }
       return;
@@ -807,7 +887,7 @@ export function StudioShell() {
             <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-ink-faint px-1 mb-0.5">Import Media</span>
             <input ref={fileInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportClip(f); }} />
             <input ref={srtInputRef} type="file" accept=".srt,.vtt,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportSrt(f); }} />
-            <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleLoadVideo(f); }} />
+            <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleLoadVideo(f); }} />
             <button type="button" onClick={() => videoInputRef.current?.click()} className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-line-strong text-[11.5px] flex items-center gap-2 cursor-pointer">
               <Film className="w-3.5 h-3.5 text-tally" /> {videoName ? "Swap Video Clip" : "Film Clip (.MP4)"}
             </button>
@@ -830,6 +910,9 @@ export function StudioShell() {
             <DubMatrixPanel
               gapMs={gapMs}
               rows={dubRows}
+              register={register}
+              glossaryCount={parseGlossaryTerms(glossaryText).length}
+              onChangeRegister={setRegister}
               isCompiling={isCompilingDubs}
               fittingLang={fittingDubLang}
               playingLang={playingDubLang}
@@ -864,7 +947,7 @@ export function StudioShell() {
                 </nav>
               </div>
 
-              <StageMonitor scene={scene} mode={mode} adText={adText} adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} totalMs={totalMs} gapMs={gapMs} adDurationMs={adDurationMs} isPlaying={isPlaying} videoUrl={videoUrl} videoName={videoName} onPickVideo={() => videoInputRef.current?.click()} />
+              <StageMonitor scene={scene} mode={mode} fps={fps} adText={adText} adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} totalMs={totalMs} gapMs={gapMs} adDurationMs={adDurationMs} isPlaying={isPlaying} videoUrl={videoUrl} videoName={videoName} muteVideoElement={Boolean(videoUrl && actorStartsAtZero)} onPickVideo={() => videoInputRef.current?.click()} />
 
               <div className="h-[44px] shrink-0 bg-panel px-4 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
@@ -875,7 +958,7 @@ export function StudioShell() {
                   <button type="button" onClick={resetPlayback} className="btn-detent h-[28px] w-[28px] rounded-[4px] bg-raised border border-line text-ink-muted hover:text-ink hover:border-line-strong flex items-center justify-center cursor-pointer shrink-0" aria-label="Return to zero">
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
-                  <span className="ml-1.5 font-mono text-[11.5px] text-ink-muted tabular-nums shrink-0">{formatTimecode(elapsedMs)}</span>
+                  <span className="ml-1.5 font-mono text-[11.5px] text-ink-muted tabular-nums shrink-0">{formatSmpte(elapsedMs, fps)}</span>
                   <PeakMeter analyser={analyserNode} isPlaying={isPlaying} muted={mode === "sdh"} />
                   {mode === "sdh" && (
                     <span className="inline-flex items-center gap-1 ml-1 font-mono text-[10px] text-ink-faint border border-line px-1.5 py-0.5 rounded-[2px]">
@@ -912,7 +995,7 @@ export function StudioShell() {
           adText={adText} onChangeText={setAdText} languageCode={languageCode} targetLang={targetLang} onChangeTargetLang={setTargetLang}
           isTranslating={isTranslating} onTranslate={() => void handleTranslate()} speaker={speaker}
           onChangeSpeaker={(id, lang) => { setSpeaker(id); setLanguageCode(lang); setTargetLang(lang === "hi-IN" ? "en-IN" : "hi-IN"); }}
-          gapMs={gapMs} onChangeGapMs={setGapMs} pace={pace} onChangePace={setPace} lint={lint} wavInfo={wavInfo} telemetry={telemetry}
+          gapMs={gapMs} onChangeGapMs={setGapMs} pace={pace} onChangePace={setPace} fps={fps} onChangeFps={setFps} autoDuck={autoDuck} onChangeAutoDuck={setAutoDuck} glossaryText={glossaryText} onChangeGlossaryText={setGlossaryText} lint={lint} wavInfo={wavInfo} telemetry={telemetry}
           saarasCheck={saarasCheck} complianceChecks={complianceChecks} isOverflow={isOverflow} isAutoFitting={isAutoFitting}
           isVerifyingAd={isVerifyingAd} canVerifyAd={Boolean(wavInfo)} onVerifyAd={() => void handleVerifyAd()}
           statusMessage={statusMessage} isError={isError} isSynthesizing={isSynthesizing} hasApiKey={hasApiKey}

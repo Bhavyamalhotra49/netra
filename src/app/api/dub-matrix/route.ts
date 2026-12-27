@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { protectGlossary, restoreGlossary } from "../../../audio/broadcastCore.mjs";
 import { evaluateWindowFit, inspectWavBuffer } from "../../../audio/wavClock.mjs";
 import { lintExpressiveBeat } from "../../../compiler/preflightLinter.mjs";
 import { synthesizeExpressiveBeat } from "../../../sarvam/ttsClient.mjs";
@@ -16,6 +17,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function translateInner(opts: {
   apiKey: string;
   model: string;
+  mode: "formal" | "modern-colloquial";
   input: string;
   sourceLang: string;
   targetLang: string;
@@ -31,7 +33,7 @@ async function translateInner(opts: {
         source_language_code: opts.sourceLang,
         target_language_code: opts.targetLang,
         model: opts.model,
-        mode: "formal",
+        mode: opts.mode,
       }),
       signal: controller.signal,
     });
@@ -72,10 +74,17 @@ async function synthesizeWithRetry(input: {
 export async function POST(request: NextRequest) {
   const apiKey = process.env.SARVAM_API_KEY;
   if (!apiKey) {
-    return NextResponse.json({ error: "SARVAM_API_KEY is not configured." }, { status: 503 });
+    return NextResponse.json({ error: "API key is not configured." }, { status: 503 });
   }
 
-  let body: { text?: unknown; sourceLanguageCode?: unknown; gapMs?: unknown; targets?: unknown };
+  let body: {
+    text?: unknown;
+    sourceLanguageCode?: unknown;
+    gapMs?: unknown;
+    targets?: unknown;
+    register?: unknown;
+    glossary?: unknown;
+  };
   try {
     body = await request.json();
   } catch {
@@ -89,16 +98,22 @@ export async function POST(request: NextRequest) {
 
   const sourceLang = typeof body.sourceLanguageCode === "string" ? body.sourceLanguageCode : "hi-IN";
   const gapMs = Math.min(30000, Math.max(1500, Number(body.gapMs) || 6000));
+  const register = body.register === "modern-colloquial" ? "modern-colloquial" : "formal";
+  const glossaryInput = Array.isArray(body.glossary)
+    ? body.glossary.map(String)
+    : typeof body.glossary === "string"
+      ? body.glossary
+      : "";
   const targets = (
     Array.isArray(body.targets) && body.targets.length > 0 ? body.targets.map(String) : DEFAULT_TARGETS
   ).slice(0, 6);
 
   const translateModel = process.env.SARVAM_TRANSLATE_MODEL || "mayura:v1";
+  const { protectedText, map } = protectGlossary(parts.inner, glossaryInput);
   const startedAt = Date.now();
   const results: DubMatrixRow[] = new Array(targets.length);
   let cursor = 0;
 
-  // Max 2 concurrent synthesis calls so we stay comfortably inside subscription rate limits
   async function worker() {
     while (cursor < targets.length) {
       const idx = cursor++;
@@ -111,13 +126,17 @@ export async function POST(request: NextRequest) {
         const innerTranslated =
           lang === sourceLang
             ? parts.inner
-            : await translateInner({
-                apiKey: apiKey!,
-                model: translateModel,
-                input: parts.inner,
-                sourceLang,
-                targetLang: lang,
-              });
+            : restoreGlossary(
+                await translateInner({
+                  apiKey: apiKey!,
+                  model: translateModel,
+                  mode: register,
+                  input: protectedText,
+                  sourceLang,
+                  targetLang: lang,
+                }),
+                map
+              );
 
         const wrapped = rewrapOuterTag(parts, innerTranslated);
         const lint = lintExpressiveBeat(wrapped);
@@ -145,6 +164,7 @@ export async function POST(request: NextRequest) {
           latencyMs: Date.now() - t0,
           requestId: synth.requestId ?? null,
           audioBase64: synth.audioBuffer.toString("base64"),
+          lockedTerms: lang === sourceLang ? 0 : map.length,
         };
       } catch (err) {
         results[idx] = {
@@ -166,9 +186,21 @@ export async function POST(request: NextRequest) {
 
   await Promise.all([worker(), worker()]);
 
+  // Compute empirical cross-script expansion % relative to source language
+  const baseline = results.find((r) => r.languageCode === sourceLang && r.durationMs > 0)?.durationMs ?? 0;
+  for (const row of results) {
+    if (baseline > 0 && row.durationMs > 0) {
+      row.expansionPct = Number((((row.durationMs - baseline) / baseline) * 100).toFixed(1));
+    } else {
+      row.expansionPct = null;
+    }
+  }
+
   return NextResponse.json({
     gapMs,
     sourceLanguageCode: sourceLang,
+    register,
+    lockedTerms: map.length,
     totalLatencyMs: Date.now() - startedAt,
     rows: results,
   });
