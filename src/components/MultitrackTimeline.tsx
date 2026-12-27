@@ -14,22 +14,20 @@ interface MultitrackTimelineProps {
   actorPeaks: number[];
   elapsedMs: number;
   isPlaying: boolean;
-  isTightening: boolean;
   isAutoFitting: boolean;
   hasApiKey: boolean;
   autoFitTrace: AutoFitTrace | null;
   recommendedPace: number;
   onSeek: (ms: number) => void;
   onAutoFit: () => void;
-  onTightenCopy: () => void;
   onApplyAutoPace: () => void;
 }
 
 export function MultitrackTimeline({
   scene, gapMs, adDurationMs, actorDurationMs, actorOffsetMs,
-  adPeaks, actorPeaks, elapsedMs, isPlaying, isTightening, isAutoFitting,
+  adPeaks, actorPeaks, elapsedMs, isPlaying, isAutoFitting,
   hasApiKey, autoFitTrace, recommendedPace,
-  onSeek, onAutoFit, onTightenCopy, onApplyAutoPace,
+  onSeek, onAutoFit, onApplyAutoPace,
 }: MultitrackTimelineProps) {
   const laneRef = useRef<HTMLDivElement | null>(null);
   const adCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -112,66 +110,52 @@ export function MultitrackTimeline({
     <div className="bg-panel border-t border-line px-4 py-3 flex flex-col gap-2.5 select-none">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink shrink-0">
-            Timeline · RIFF/WAV Clock
-          </span>
+          <span className="text-[11px] font-medium text-ink-muted">Audio Tracks</span>
           {autoFitTrace ? (
-            <span className="hidden md:inline font-mono text-[10px] text-pass tabular-nums truncate">
-              PASS LOG: {autoFitTrace.beforeMs > 0 ? `${autoFitTrace.beforeMs}ms → ` : ""}
-              {autoFitTrace.afterMs}ms · {autoFitTrace.passes.length} pass{autoFitTrace.passes.length > 1 ? "es" : ""} · 1.00× ({autoFitTrace.totalLatencyMs} ms)
+            <span className="font-mono text-[10.5px] text-pass tabular-nums truncate">
+              Compiled: {autoFitTrace.beforeMs > 0 ? `${(autoFitTrace.beforeMs / 1000).toFixed(2)}s → ` : ""}
+              {(autoFitTrace.afterMs / 1000).toFixed(2)}s in {autoFitTrace.passes.length} pass{autoFitTrace.passes.length > 1 ? "es" : ""} at 1.00×
             </span>
           ) : (
-            <span className="hidden md:inline font-mono text-[10.5px] text-ink-faint tabular-nums">
-              Zero FFmpeg · gap {(gapMs / 1000).toFixed(2)}s · AD {(adDurationMs / 1000).toFixed(2)}s
+            <span className="font-mono text-[10.5px] text-ink-faint tabular-nums">
+              Gap {(gapMs / 1000).toFixed(2)}s · Narration {(adDurationMs / 1000).toFixed(2)}s
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={!hasApiKey || isAutoFitting || isTightening}
-            onClick={onAutoFit}
-            title="Closed-loop compiler: 105B rewrite + TTS synthesis + WAV clock until locked"
-            className={`btn-detent px-2.5 py-1 text-[11px] font-mono rounded-[3px] border border-pass/55 bg-pass/14 text-pass hover:bg-pass/22 disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer ${
-              isAutoFitting ? "scan-overlay" : ""
-            }`}
-          >
-            {isAutoFitting && <Loader2 className="w-3 h-3 animate-spin" />}
-            {isAutoFitting ? "Compiling Fit..." : "Auto-Fit · 1.00×"}
-          </button>
-
-          <button
-            type="button"
-            disabled={isTightening || isAutoFitting}
-            onClick={onTightenCopy}
-            className="btn-detent px-2 py-1 text-[10.5px] font-mono rounded-[3px] border border-line bg-raised text-ink-muted hover:text-ink hover:border-line-strong disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center gap-1 cursor-pointer"
-          >
-            {isTightening && <Loader2 className="w-3 h-3 animate-spin" />}
-            Rewrite
-          </button>
-
-          {isOverflow && (
+        {isOverflow && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={!hasApiKey || isAutoFitting}
+              onClick={onAutoFit}
+              className={`btn-detent px-2.5 py-1 text-[11px] font-medium rounded-[3px] border border-pass/55 bg-pass/14 text-pass hover:bg-pass/22 disabled:opacity-45 inline-flex items-center gap-1.5 cursor-pointer ${
+                isAutoFitting ? "scan-overlay" : ""
+              }`}
+            >
+              {isAutoFitting && <Loader2 className="w-3 h-3 animate-spin" />}
+              {isAutoFitting ? "Auto-Fitting..." : "Auto-Fit · 1.00×"}
+            </button>
             <button
               type="button"
               onClick={onApplyAutoPace}
-              className="btn-detent px-2 py-1 text-[10.5px] font-mono rounded-[3px] border border-tally/45 bg-tally/10 text-tally hover:bg-tally/20 cursor-pointer"
+              className="btn-detent px-2 py-1 text-[10.5px] font-mono rounded-[3px] border border-line bg-raised text-ink-muted hover:text-ink cursor-pointer"
             >
               Pace {recommendedPace.toFixed(2)}×
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
-      <div className="grid grid-cols-[92px_1fr] gap-x-3 items-stretch">
+      <div className="grid grid-cols-[90px_1fr] gap-x-3 items-stretch">
         <div className="flex flex-col gap-1.5 pt-[20px]">
-          <div className="h-[44px] flex flex-col justify-center pr-1 border-r border-line">
-            <span className="font-mono text-[10px] text-ink font-medium tracking-[0.06em]">A2 · AD</span>
-            <span className="font-mono text-[9.5px] text-ink-faint truncate">Narrator</span>
+          <div className="h-[46px] flex flex-col justify-center pr-1 border-r border-line">
+            <span className="font-mono text-[10px] text-ink font-medium">A2 · AD</span>
+            <span className="text-[10px] text-ink-faint truncate">Narrator</span>
           </div>
-          <div className="h-[44px] flex flex-col justify-center pr-1 border-r border-line">
-            <span className="font-mono text-[10px] text-ink font-medium tracking-[0.06em]">A1 · DIAL</span>
-            <span className="font-mono text-[9.5px] text-ink-faint truncate">{scene.actorName}</span>
+          <div className="h-[46px] flex flex-col justify-center pr-1 border-r border-line">
+            <span className="font-mono text-[10px] text-ink font-medium">A1 · DIAL</span>
+            <span className="text-[10px] text-ink-faint truncate">{scene.actorName}</span>
           </div>
         </div>
 
@@ -197,11 +181,11 @@ export function MultitrackTimeline({
               className="absolute -bottom-[1px] -translate-x-1/2 px-1 bg-panel font-mono text-[9px] text-ink border border-line-strong rounded-[2px] whitespace-nowrap transition-[left] duration-150"
               style={{ left: `${gapPct}%` }}
             >
-              IN {(gapMs / 1000).toFixed(2)}s
+              DIALOGUE IN {(gapMs / 1000).toFixed(2)}s
             </span>
           </div>
 
-          <div className="relative h-[44px] bg-well border border-line rounded-[2px] overflow-hidden">
+          <div className="relative h-[46px] bg-well border border-line rounded-[3px] overflow-hidden">
             <div className="absolute inset-y-0 left-0 bg-pass/[0.04]" style={{ width: `${gapPct}%` }} />
             {adDurationMs > 0 ? (
               <div
@@ -212,17 +196,17 @@ export function MultitrackTimeline({
               >
                 <canvas ref={adCanvasRef} className="w-full h-full block" />
                 <span className="absolute top-1 left-1.5 px-1.5 py-[1px] rounded-[2px] bg-well/85 font-mono text-[9px] text-ink pointer-events-none tabular-nums">
-                  {adDurationMs} ms{isOverflow ? ` (+${Math.abs(deltaMs)} ms overrun)` : ""}
+                  {(adDurationMs / 1000).toFixed(2)}s{isOverflow ? ` (+${(Math.abs(deltaMs) / 1000).toFixed(2)}s overrun)` : ""}
                 </span>
               </div>
             ) : (
-              <div className="h-full flex items-center pl-3 font-mono text-[10px] text-ink-faint">
-                No audio yet — click Synthesize Beat or Auto-Fit
+              <div className="h-full flex items-center pl-3 text-[11px] text-ink-faint">
+                Click Synthesize Beat to generate narration
               </div>
             )}
           </div>
 
-          <div className="relative h-[44px] bg-well border border-line rounded-[2px] overflow-hidden">
+          <div className="relative h-[46px] bg-well border border-line rounded-[3px] overflow-hidden">
             <div
               className={`absolute inset-y-[3px] rounded-[2px] border overflow-hidden transition-[left,width,background-color,border-color] duration-150 ${
                 actorColliding ? "border-fail bg-fail/45"
@@ -240,8 +224,8 @@ export function MultitrackTimeline({
                 }`}
               >
                 {actorColliding ? "COLLISION · TALKING OVER ACTOR"
-                  : actorClean ? (hasActorAudio ? `${scene.actorName} · clean entry` : "Clean slot")
-                  : hasActorAudio ? `${scene.actorName} · protected` : `${scene.actorName} · slot reserved`}
+                  : actorClean ? `${scene.actorName} · clean entry`
+                  : `${scene.actorName} · protected`}
               </span>
             </div>
           </div>

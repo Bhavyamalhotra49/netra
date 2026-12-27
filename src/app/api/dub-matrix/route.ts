@@ -3,6 +3,7 @@ import { evaluateWindowFit, inspectWavBuffer } from "../../../audio/wavClock.mjs
 import { lintExpressiveBeat } from "../../../compiler/preflightLinter.mjs";
 import { synthesizeExpressiveBeat } from "../../../sarvam/ttsClient.mjs";
 import { INDIC_LANGUAGES, rewrapOuterTag, splitOuterTag } from "@/lib/sarvam/markup";
+import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 import type { DubMatrixRow } from "@/types/studio";
 
 export const runtime = "nodejs";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const DEFAULT_TARGETS = ["hi-IN", "ta-IN", "te-IN", "bn-IN", "mr-IN", "en-IN"];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function translateInner(opts: {
   apiKey: string;
@@ -23,10 +25,7 @@ async function translateInner(opts: {
   try {
     const res = await fetch("https://api.sarvam.ai/translate", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "api-subscription-key": opts.apiKey,
-      },
+      headers: { "Content-Type": "application/json", "api-subscription-key": opts.apiKey },
       body: JSON.stringify({
         input: opts.input,
         source_language_code: opts.sourceLang,
@@ -36,17 +35,38 @@ async function translateInner(opts: {
       }),
       signal: controller.signal,
     });
-    const raw = await res.text();
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!res.ok) {
-      throw new Error(typeof parsed.message === "string" ? parsed.message : `Translate HTTP ${res.status}`);
-    }
+    const parsed = JSON.parse(await res.text()) as Record<string, unknown>;
+    if (!res.ok) throw new Error(`Translation HTTP ${res.status}`);
     const out = typeof parsed.translated_text === "string" ? parsed.translated_text.trim() : "";
-    if (!out) throw new Error("Empty translation");
+    if (!out) throw new Error("Empty translation response.");
     return out;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function synthesizeWithRetry(input: {
+  apiKey: string;
+  text: string;
+  languageCode: string;
+  speaker: string;
+  pace: number;
+}) {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await synthesizeExpressiveBeat(input);
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/429|rate/i.test(msg) && attempt < 2) {
+        await sleep(1100 * (attempt + 1));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 export async function POST(request: NextRequest) {
@@ -62,8 +82,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const rawText = typeof body.text === "string" ? body.text.trim() : "";
-  const parts = splitOuterTag(rawText);
+  const parts = splitOuterTag(typeof body.text === "string" ? body.text.trim() : "");
   if (!parts.inner) {
     return NextResponse.json({ error: "Provide beat script text first." }, { status: 400 });
   }
@@ -71,16 +90,19 @@ export async function POST(request: NextRequest) {
   const sourceLang = typeof body.sourceLanguageCode === "string" ? body.sourceLanguageCode : "hi-IN";
   const gapMs = Math.min(30000, Math.max(1500, Number(body.gapMs) || 6000));
   const targets = (
-    Array.isArray(body.targets) && body.targets.length > 0
-      ? body.targets.map(String)
-      : DEFAULT_TARGETS
+    Array.isArray(body.targets) && body.targets.length > 0 ? body.targets.map(String) : DEFAULT_TARGETS
   ).slice(0, 6);
 
   const translateModel = process.env.SARVAM_TRANSLATE_MODEL || "mayura:v1";
   const startedAt = Date.now();
+  const results: DubMatrixRow[] = new Array(targets.length);
+  let cursor = 0;
 
-  const rows: DubMatrixRow[] = await Promise.all(
-    targets.map(async (lang): Promise<DubMatrixRow> => {
+  // Max 2 concurrent synthesis calls so we stay comfortably inside subscription rate limits
+  async function worker() {
+    while (cursor < targets.length) {
+      const idx = cursor++;
+      const lang = targets[idx];
       const label = INDIC_LANGUAGES.find((l) => l.code === lang)?.label ?? lang;
       const speaker = lang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm";
       const t0 = Date.now();
@@ -90,7 +112,7 @@ export async function POST(request: NextRequest) {
           lang === sourceLang
             ? parts.inner
             : await translateInner({
-                apiKey,
+                apiKey: apiKey!,
                 model: translateModel,
                 input: parts.inner,
                 sourceLang,
@@ -101,8 +123,8 @@ export async function POST(request: NextRequest) {
         const lint = lintExpressiveBeat(wrapped);
         const safeText = lint.valid ? lint.sanitized : wrapped;
 
-        const synth = await synthesizeExpressiveBeat({
-          apiKey,
+        const synth = await synthesizeWithRetry({
+          apiKey: apiKey!,
           text: safeText,
           languageCode: lang,
           speaker,
@@ -112,7 +134,7 @@ export async function POST(request: NextRequest) {
         const wav = inspectWavBuffer(synth.audioBuffer);
         const fit = evaluateWindowFit(wav.durationMs, gapMs);
 
-        return {
+        results[idx] = {
           languageCode: lang,
           label,
           speaker,
@@ -125,7 +147,7 @@ export async function POST(request: NextRequest) {
           audioBase64: synth.audioBuffer.toString("base64"),
         };
       } catch (err) {
-        return {
+        results[idx] = {
           languageCode: lang,
           label,
           speaker,
@@ -136,16 +158,18 @@ export async function POST(request: NextRequest) {
           latencyMs: Date.now() - t0,
           requestId: null,
           audioBase64: "",
-          error: err instanceof Error ? err.message : "Failed",
+          error: sanitizeErrorMessage(err),
         };
       }
-    })
-  );
+    }
+  }
+
+  await Promise.all([worker(), worker()]);
 
   return NextResponse.json({
     gapMs,
     sourceLanguageCode: sourceLang,
     totalLatencyMs: Date.now() - startedAt,
-    rows,
+    rows: results,
   });
 }

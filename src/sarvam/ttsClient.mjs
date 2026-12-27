@@ -1,3 +1,10 @@
+
+function sanitizeTtsError(status, latencyMs, rawText) {
+  if (status === 429 || /rate[_\s-]?limit|too many/i.test(rawText)) {
+    return "Rate limit reached (" + latencyMs + "ms) — retrying shortly.";
+  }
+  return "TTS service HTTP " + status + " (" + latencyMs + "ms).";
+}
 const TTS_ENDPOINT = "https://api.sarvam.ai/text-to-speech";
 const DEFAULT_TIMEOUT_MS = 90_000;
 
@@ -46,7 +53,7 @@ export async function synthesizeExpressiveBeat({
     const payload = await response.json();
 
     if (!response.ok) {
-      throw new Error(`Sarvam TTS HTTP ${response.status} (${latencyMs}ms): ${JSON.stringify(payload)}`);
+      throw new Error(sanitizeTtsError(response.status, latencyMs, String(rawText || "")));
     }
 
     const base64Audio = payload.audios?.[0];

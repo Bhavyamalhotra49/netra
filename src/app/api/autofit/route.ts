@@ -1,3 +1,4 @@
+import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 import { NextRequest, NextResponse } from "next/server";
 import { evaluateWindowFit, inspectWavBuffer } from "../../../audio/wavClock.mjs";
 import { lintExpressiveBeat } from "../../../compiler/preflightLinter.mjs";
@@ -194,6 +195,6 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Auto-fit failed." }, { status: 502 });
+    return NextResponse.json({ error: sanitizeErrorMessage(err, "Auto-fit failed.") }, { status: 502 });
   }
 }
