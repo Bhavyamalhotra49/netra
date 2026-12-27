@@ -12,12 +12,37 @@ export interface CueScene {
   defaultSpeaker: string;
   gapMs: number;
   startMs?: number;
+  isSongLock?: boolean;
   adText: string;
   tightAdText: string;
   actorName: string;
   actorCaption: string;
   ambienceLabel: string;
   hasLocalAudio: boolean;
+}
+
+export type ReelCueStatus = "idle" | "compiling" | "locked" | "overrun" | "song-protected" | "error";
+
+export interface ReelCueState {
+  status: ReelCueStatus;
+  text: string;
+  durationMs: number;
+  deltaMs: number;
+  passes?: number;
+  audioBase64?: string;
+  error?: string;
+}
+
+export interface DiagnosticProbeRow {
+  id: string;
+  label: string;
+  tag: string;
+  status: "pass" | "blocked-preflight" | "error";
+  durationMs: number;
+  stretchPct: number | null;
+  latencyMs: number;
+  warnings: string[];
+  note: string;
 }
 
 export interface SpeakerPreset {

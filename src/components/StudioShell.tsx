@@ -15,12 +15,17 @@ import {
   RotateCcw,
   Sparkles,
   Upload,
+  Activity,
+  Clapperboard,
+  Layers,
+  Music,
   VolumeX,
 } from "lucide-react";
 import { formatSmpte, parseGlossaryTerms } from "@/audio/broadcastCore.mjs";
 import { applyCbfcCutToGap } from "@/audio/cbfcConform.mjs";
 import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
+import { TelemetryLabPanel } from "@/components/TelemetryLabPanel";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
 import { PeakMeter } from "@/components/PeakMeter";
@@ -29,6 +34,7 @@ import { buildComplianceReceipt, buildReelSrt, buildSrt, buildVtt, downloadTextF
 import { buildSarvamBenchmarkJson, openDirectorQcCertificate } from "@/lib/qcReport";
 import { VALID_LANG_SET, type IndicLangCode } from "@/lib/sarvam/markup";
 import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
+import { FEATURE_REEL_CUES } from "@/lib/featureReel";
 import { SCENE_CUES } from "@/lib/scenes";
 import { downloadBlob, extractAudioWavFromMedia, renderMixdownWav } from "@/lib/wavMixdown";
 import { base64ToArrayBuffer, extractPeaks, formatTimecode, lintBeatClient, parseWavHeader } from "@/lib/wavPeaks";
@@ -41,6 +47,8 @@ import type {
   SynthesisTelemetry,
   TranslationRegister,
   ViewMode,
+  DiagnosticProbeRow,
+  ReelCueState,
   WavHeaderInfo,
 } from "@/types/studio";
 
@@ -68,7 +76,12 @@ async function fetchStemBuffer(sceneId: string, track: "ad" | "actor"): Promise<
 }
 
 export function StudioShell() {
-  const [workspaceTab, setWorkspaceTab] = useState<"stage" | "dubs">("stage");
+  const [workspaceTab, setWorkspaceTab] = useState<"stage" | "dubs" | "lab">("stage");
+  const [reelStates, setReelStates] = useState<Record<string, ReelCueState>>({});
+  const [isMasteringReel, setIsMasteringReel] = useState(false);
+  const [masterProgress, setMasterProgress] = useState("");
+  const [probes, setProbes] = useState<DiagnosticProbeRow[]>([]);
+  const [isProbing, setIsProbing] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [importedScenes, setImportedScenes] = useState<CueScene[]>([]);
   const [customScene, setCustomScene] = useState<CueScene | null>(null);
@@ -159,6 +172,7 @@ export function StudioShell() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("tab") === "dubs") setWorkspaceTab("dubs");
+    else if (params.get("tab") === "lab") setWorkspaceTab("lab");
   }, []);
 
   useEffect(() => {
@@ -385,20 +399,210 @@ export function StudioShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [resetPlayback, switchTake, togglePlay, workspaceTab]);
 
+  const applyAudioBase64ToStage = useCallback(async (audioBase64: string, durationHintMs?: number) => {
+    const ab = base64ToArrayBuffer(audioBase64);
+    const { ctx } = ensureAudioGraph();
+    const hdr = parseWavHeader(ab.slice(0));
+    const decoded = await ctx.decodeAudioData(ab.slice(0));
+    adRawBytesRef.current = ab.slice(0);
+    adBufferRef.current = decoded;
+    setAdPeaks(extractPeaks(decoded, 128));
+    setWavInfo(
+      hdr ?? {
+        durationMs: durationHintMs ?? Math.round(decoded.duration * 1000),
+        sampleRate: decoded.sampleRate,
+        bitsPerSample: 16,
+        channels: 1,
+        byteSize: ab.byteLength,
+      }
+    );
+  }, [ensureAudioGraph]);
+
   const handleSelectScene = (sceneId: string) => {
     const next = allScenes.find((c) => c.id === sceneId);
     if (!next) return;
     resetPlayback();
     const saved = editedCopyByScene[next.id];
+    const mastered = reelStates[next.id];
     setActiveSceneId(next.id);
-    setAdText(saved?.text ?? next.adText);
+    setAdText(mastered?.text ?? saved?.text ?? next.adText);
     setSpeaker(next.defaultSpeaker);
     setLanguageCode(next.languageCode);
     setTargetLang(next.languageCode === "hi-IN" ? "en-IN" : "hi-IN");
     setGapMs(next.gapMs);
     setCbfcTrimAppliedMs(0);
     setPace(1.0);
+
+    if (next.isSongLock) {
+      adBufferRef.current = null; adRawBytesRef.current = null; actorBufferRef.current = null;
+      setAdPeaks([]); setActorPeaks([]); setWavInfo(null); setActorDurationMs(0);
+      setIsError(false);
+      setStatusMessage("Song / Lyrics Lock Zone (MIB-2026 §3.2(iii)) — narration suppressed over vocals.");
+      return;
+    }
+
+    if (mastered?.audioBase64) {
+      actorBufferRef.current = null; setActorPeaks([]); setActorDurationMs(0);
+      setIsError(false);
+      setStatusMessage(`Loaded mastered cue (${(mastered.durationMs / 1000).toFixed(2)}s · ${mastered.status.toUpperCase()}).`);
+      void applyAudioBase64ToStage(mastered.audioBase64, mastered.durationMs);
+      return;
+    }
+
     void loadSceneStems(next.id, hasApiKey, next.hasLocalAudio);
+  };
+
+  const handleLoadFeatureReel = () => {
+    resetPlayback();
+    setImportedScenes(FEATURE_REEL_CUES);
+    setReelStates({
+      "reel-04-song-lock": {
+        status: "song-protected",
+        text: FEATURE_REEL_CUES[3].adText,
+        durationMs: 0,
+        deltaMs: 0,
+      },
+    });
+    const first = FEATURE_REEL_CUES[0];
+    setActiveSceneId(first.id);
+    setAdText(first.adText);
+    setSpeaker(first.defaultSpeaker);
+    setLanguageCode(first.languageCode);
+    setTargetLang("en-IN");
+    setGapMs(first.gapMs);
+    setCbfcTrimAppliedMs(0);
+    setPace(1.0);
+    setWorkspaceTab("stage");
+    void loadSceneStems(first.id, hasApiKey, false);
+    setStatusMessage("Loaded 6-cue Indian feature reel (5 dialogue gaps + 1 Song Lock Zone). Click Master Entire Reel.");
+  };
+
+  const handleMasterEntireReel = async () => {
+    if (!hasApiKey || isMasteringReel) return;
+    resetPlayback();
+    setIsMasteringReel(true);
+    setIsError(false);
+
+    let lockedCount = 0;
+    let songCount = 0;
+
+    for (let i = 0; i < allScenes.length; i++) {
+      const c = allScenes[i];
+      if (c.isSongLock) {
+        songCount++;
+        setReelStates((prev) => ({
+          ...prev,
+          [c.id]: { status: "song-protected", text: c.adText, durationMs: 0, deltaMs: 0 },
+        }));
+        continue;
+      }
+
+      setMasterProgress(`${i + 1}/${allScenes.length}`);
+      setStatusMessage(`Mastering cue ${c.index} (${c.title})...`);
+      setReelStates((prev) => ({
+        ...prev,
+        [c.id]: { status: "compiling", text: c.adText, durationMs: 0, deltaMs: 0 },
+      }));
+
+      try {
+        const cueText = c.id === activeSceneId ? adText : (editedCopyByScene[c.id]?.text ?? c.adText);
+        const synthRes = await fetch("/api/synthesize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: cueText,
+            speaker: c.defaultSpeaker,
+            languageCode: c.languageCode,
+            pace: 1.0,
+            windowMs: c.gapMs,
+          }),
+        });
+        const synthData = await synthRes.json();
+        if (!synthRes.ok) throw new Error(synthData.error || "Synthesis failed.");
+
+        let finalText = cueText;
+        let finalB64 = synthData.audioBase64 as string;
+        let finalDurationMs = Number(synthData.wav.durationMs);
+        let finalPasses = 0;
+
+        if (finalDurationMs > c.gapMs) {
+          setStatusMessage(`Cue ${c.index} overflowed (${(finalDurationMs / 1000).toFixed(2)}s > ${(c.gapMs / 1000).toFixed(2)}s) — Auto-Fitting at 1.00×...`);
+          const fitRes = await fetch("/api/autofit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: cueText,
+              speaker: c.defaultSpeaker,
+              languageCode: c.languageCode,
+              gapMs: c.gapMs,
+              currentDurationMs: finalDurationMs,
+            }),
+          });
+          const fitData = await fitRes.json();
+          if (fitRes.ok && fitData.audioBase64) {
+            finalText = fitData.finalText;
+            finalB64 = fitData.audioBase64;
+            finalDurationMs = Number(fitData.wav.durationMs);
+            finalPasses = fitData.trace?.passes?.length ?? 1;
+          }
+        }
+
+        const cueDelta = c.gapMs - finalDurationMs;
+        const cueFits = cueDelta >= 0;
+        if (cueFits) lockedCount++;
+
+        rememberCue(c.id, finalText, finalDurationMs);
+        setReelStates((prev) => ({
+          ...prev,
+          [c.id]: {
+            status: cueFits ? "locked" : "overrun",
+            text: finalText,
+            durationMs: finalDurationMs,
+            deltaMs: cueDelta,
+            passes: finalPasses,
+            audioBase64: finalB64,
+          },
+        }));
+
+        if (c.id === activeSceneId) {
+          setAdText(finalText);
+          await applyAudioBase64ToStage(finalB64, finalDurationMs);
+        }
+      } catch (err) {
+        setReelStates((prev) => ({
+          ...prev,
+          [c.id]: {
+            status: "error",
+            text: c.adText,
+            durationMs: 0,
+            deltaMs: 0,
+            error: sanitizeErrorMessage(err, "Failed"),
+          },
+        }));
+      }
+    }
+
+    setMasterProgress("");
+    setIsMasteringReel(false);
+    setStatusMessage(`Reel mastered: ${lockedCount} locked at 1.00×${songCount ? ` · ${songCount} song zone protected` : ""}.`);
+  };
+
+  const handleRunProbe = async () => {
+    setIsProbing(true);
+    setIsError(false);
+    setStatusMessage("Running live 4-tag expressive diagnostic probe...");
+    try {
+      const res = await fetch("/api/probe", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Probe failed.");
+      setProbes((data.rows || []) as DiagnosticProbeRow[]);
+      setStatusMessage(`4-tag diagnostic probe finished in ${(data.totalLatencyMs / 1000).toFixed(1)}s.`);
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(sanitizeErrorMessage(err, "Diagnostic probe failed."));
+    } finally {
+      setIsProbing(false);
+    }
   };
 
   const handleLoadVideo = async (file: File) => {
@@ -727,7 +931,7 @@ export function StudioShell() {
     }
     if (format === "reel") {
       let cursorMs = 0;
-      const items = allScenes.map((c) => {
+      const items = allScenes.filter((c) => !c.isSongLock).map((c) => {
         const saved = editedCopyByScene[c.id];
         const text = c.id === scene.id ? adText : (saved?.text ?? c.adText);
         const durationMs = c.id === scene.id ? (adDurationMs || c.gapMs) : (saved?.durationMs ?? c.gapMs);
@@ -793,6 +997,13 @@ export function StudioShell() {
             className={`btn-detent px-3 py-1 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer ${workspaceTab === "dubs" ? "bg-raised text-tally border border-tally/40 font-medium" : "text-ink-muted hover:text-ink border border-transparent"}`}
           >
             <Globe2 className="w-3.5 h-3.5" /> Pan-India Dubs
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab("lab")}
+            className={`btn-detent px-3 py-1 rounded-[3px] inline-flex items-center gap-1.5 cursor-pointer ${workspaceTab === "lab" ? "bg-raised text-pass border border-pass/40 font-medium" : "text-ink-muted hover:text-ink border border-transparent"}`}
+          >
+            <Activity className="w-3.5 h-3.5" /> Telemetry Lab
           </button>
         </nav>
 
@@ -860,17 +1071,50 @@ export function StudioShell() {
               )}
             </div>
 
+            <div className="flex flex-col gap-1.5">
+              <button
+                type="button"
+                disabled={!hasApiKey || isMasteringReel}
+                onClick={() => void handleMasterEntireReel()}
+                className={`btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-pass/15 border border-pass/45 text-pass hover:bg-pass/22 disabled:opacity-40 font-mono text-[10.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer ${isMasteringReel ? "scan-overlay" : ""}`}
+                title="Batch synthesize & Auto-Fit every cue in this reel at 1.00× (skips Song Lock Zones)"
+              >
+                {isMasteringReel ? <Loader2 className="w-3 h-3 animate-spin" /> : <Layers className="w-3 h-3" />}
+                {isMasteringReel ? `Mastering ${masterProgress}...` : `Master Reel (${allScenes.length})`}
+              </button>
+              {importedScenes.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleLoadFeatureReel}
+                  className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-well border border-line hover:border-tally/50 text-ink-muted hover:text-ink font-mono text-[10px] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Clapperboard className="w-3 h-3 text-tally" /> Load 6-Cue Film Reel
+                </button>
+              )}
+            </div>
+
             <div className="flex flex-col gap-1">
               {allScenes.map((c) => {
                 const active = c.id === activeSceneId;
+                const st = reelStates[c.id]?.status ?? (c.isSongLock ? "song-protected" : "idle");
                 return (
-                  <button key={c.id} type="button" onClick={() => handleSelectScene(c.id)} className={`btn-detent relative w-full text-left px-2.5 py-2.5 rounded-[4px] border cursor-pointer ${active ? "bg-raised border-line-strong text-ink" : "bg-transparent border-transparent text-ink-muted hover:bg-raised/60 hover:text-ink"}`}>
+                  <button key={c.id} type="button" onClick={() => handleSelectScene(c.id)} className={`btn-detent relative w-full text-left px-2.5 py-2 rounded-[4px] border cursor-pointer ${active ? "bg-raised border-line-strong text-ink" : "bg-transparent border-transparent text-ink-muted hover:bg-raised/60 hover:text-ink"}`}>
                     <span aria-hidden="true" className={`absolute left-0 top-2 bottom-2 w-[2px] rounded-r bg-tally transition-opacity ${active ? "opacity-100" : "opacity-0"}`} />
-                    <div className="flex items-center justify-between font-mono text-[10px] tabular-nums">
-                      <span className={active ? "text-tally" : "text-ink-faint"}>{c.index} · {c.languageCode}</span>
-                      <span className="text-ink-faint">{(c.gapMs / 1000).toFixed(2)}s</span>
+                    <div className="flex items-center justify-between font-mono text-[9.5px] tabular-nums gap-1">
+                      <span className={active ? "text-tally" : "text-ink-faint"}>{c.index} · {c.isSongLock ? "SONG" : c.languageCode}</span>
+                      {st === "locked" ? (
+                        <span className="text-pass">LOCKED</span>
+                      ) : st === "compiling" ? (
+                        <span className="text-tally">FIT...</span>
+                      ) : st === "song-protected" ? (
+                        <span className="text-tally">MUTED</span>
+                      ) : st === "overrun" ? (
+                        <span className="text-fail">OVER</span>
+                      ) : (
+                        <span className="text-ink-faint">{(c.gapMs / 1000).toFixed(2)}s</span>
+                      )}
                     </div>
-                    <div className="text-[12.5px] font-medium mt-0.5 truncate">{c.title}</div>
+                    <div className="text-[12px] font-medium mt-0.5 truncate">{c.title}</div>
                   </button>
                 );
               })}
@@ -901,7 +1145,31 @@ export function StudioShell() {
         </aside>
 
         <main className="flex flex-col min-w-0 min-h-0 bg-canvas">
-          {workspaceTab === "dubs" ? (
+          {workspaceTab === "lab" ? (
+            <TelemetryLabPanel
+              dubRows={dubRows}
+              gapMs={gapMs}
+              hasApiKey={hasApiKey}
+              probes={probes}
+              isProbing={isProbing}
+              onRunProbe={() => void handleRunProbe()}
+              onExportReport={() => {
+                downloadTextFile(
+                  `netra-${scene.id}-telemetry-lab.json`,
+                  JSON.stringify(
+                    {
+                      benchmark: JSON.parse(buildSarvamBenchmarkJson({ scene, languageCode, gapMs, fps, register, wavInfo, saarasCheck, dubRows })),
+                      expressiveProbes: probes,
+                    },
+                    null,
+                    2
+                  ),
+                  "application/json"
+                );
+                setStatusMessage("Exported full Telemetry Lab diagnostic report JSON.");
+              }}
+            />
+          ) : workspaceTab === "dubs" ? (
             <DubMatrixPanel
               gapMs={gapMs} rows={dubRows} register={register} glossaryCount={parseGlossaryTerms(glossaryText).length}
               isCompiling={isCompilingDubs} fittingLang={fittingDubLang} playingLang={playingDubLang} hasApiKey={hasApiKey}
@@ -920,6 +1188,14 @@ export function StudioShell() {
             />
           ) : (
             <>
+              {scene.isSongLock && (
+                <div className="shrink-0 px-4 py-2 bg-tally/12 border-b border-tally/35 flex items-center justify-between gap-2 font-mono text-[10.5px] text-tally">
+                  <span className="inline-flex items-center gap-2">
+                    <Music className="w-3.5 h-3.5 shrink-0" />
+                    SONG / LYRICS LOCK ZONE — MIB-2026 §3.2(iii) suppresses AD over vocals (auto-skipped in Reel Master &amp; .SRT)
+                  </span>
+                </div>
+              )}
               <StageMonitor
                 scene={scene} mode={mode} onChangeMode={setMode} fps={fps} analyser={analyserNode}
                 adText={adText} adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} totalMs={totalMs}
@@ -982,7 +1258,7 @@ export function StudioShell() {
           lint={lint} wavInfo={wavInfo} telemetry={telemetry} saarasCheck={saarasCheck} complianceChecks={complianceChecks}
           isOverflow={isOverflow} isAutoFitting={isAutoFitting} isVerifyingAd={isVerifyingAd} canVerifyAd={Boolean(wavInfo)}
           onVerifyAd={() => void handleVerifyAd()} statusMessage={statusMessage} isError={isError}
-          isSynthesizing={isSynthesizing} hasApiKey={hasApiKey} onSynthesize={() => void handleSynthesize()}
+          isSynthesizing={isSynthesizing} hasApiKey={hasApiKey && !scene.isSongLock} onSynthesize={() => void handleSynthesize()}
           onAutoFit={() => void handleAutoFit()}
         />
       </div>
