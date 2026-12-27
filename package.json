@@ -1,9 +1,9 @@
 {
-  "name": "sarvam-indic-core",
-  "version": "0.2.0",
+  "name": "netra",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Zero-FFmpeg Indic audio description timing engine and MIB-2026 mastering console",
+  "description": "Silence-locked Indic audio description mastering console and zero-FFmpeg WAV clock",
   "engines": {
     "node": ">=20"
   },

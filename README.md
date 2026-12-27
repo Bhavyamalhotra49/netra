@@ -1,23 +1,30 @@
-# sarvam-indic-core (NETRA AD Console)
+# netra
 
-Browser-based audio description mastering console and zero-FFmpeg WAV duration engine built for India's MIB-2026 OTT and cinema accessibility workflows.
+Silence-locked Indic audio description mastering console and zero-FFmpeg WAV timing engine, built for India's MIB-2026 OTT and cinema accessibility workflows.
 
-Expressive Indian speech synthesis doesn't follow fixed characters-per-second math—tags like `<whisper>` or `<sad>` stretch playback duration and cause narration to talk over actor dialogue. This project measures exact millisecond duration directly from the RIFF/WAV PCM header, catches collisions against the silence gap, tightens copy at natural `1.00x` pace, translates across 11 Indian languages while preserving markup, and exports `.srt`, `.vtt`, and compliance `.json` sidecars.
+Live demo: https://netra-cyan.vercel.app/
 
-## What's Working
+## Why it exists
 
-- **Dual-track mastering console (`src/components/`)**: 2.39:1 preview monitor with four monitoring modes (`Master`, `Blindfold`, `SDH Mute`, `Theater`), click-to-seek dual-track PCM timeline (`A2 · AD` vs protected `A1 · DIAL`), and 3 preloaded two-voice scenes under `public/demo/`.
-- **Zero-FFmpeg WAV clock (`src/audio/wavClock.mjs`)**: Parses RIFF/WAV `fmt` and `data` subchunks (handling odd-byte padding) to get exact millisecond duration and compute gap delta.
-- **Preflight linter (`src/compiler/preflightLinter.mjs`)**: Strips stray Markdown, validates inline emotion tags and sound cues, blocks malformed closing tags like `[/LAUGH]`, and enforces the 500-character cap before hitting the API.
-- **Stateless Sarvam API routes (`src/app/api/`)**:
-  - `POST /api/synthesize` — Sarvam's latest TTS model (env-configured) with 90s timeout, logging `latencyMs`, `request_id`, and `warnings`.
-  - `POST /api/tighten` — Sarvam 105B copy-tightening to fit a dialogue silence gap without rushing pace.
-  - `POST /api/translate` — Mayura v1 (`modern-colloquial`) across 11 Indian languages (`hi-IN`, `en-IN`, `bn-IN`, `ta-IN`, `te-IN`, `mr-IN`, `kn-IN`, `ml-IN`, `gu-IN`, `pa-IN`, `od-IN`) without breaking `<whisper>` / `[SIGH]` markup.
-- **Sidecar exports (`src/lib/export.ts`)**: Client-side `.srt`, `.vtt`, and MIB-2026 compliance `.receipt.json` downloads.
+Expressive Indian speech synthesis doesn't follow fixed characters-per-second math. In our own measurement, adding `<whisper>` stretched an English line by `+1120 ms` (`+26.4%`) and `<sad>` / `[SIGH]` stretched Hindi by `+560 ms` (`+12.5%`). When narration has to sit inside a 4-second or 6-second silence gap between actors, naive timing guesses cause the narrator to talk over dialogue.
 
-## Expressive Tag Duration Audit
+`netra` reads exact millisecond length directly from the RIFF/WAV header, flags collisions against the actor track, tightens the wording at natural `1.00x` speed instead of rushing playback, translates across 11 Indian languages while preserving markup, and checks word clarity round-trip through speech recognition.
 
-Measured via `npm run audit` (`n=1` per cell, `pace=1.0`, full logs in `benchmarks/PRELAUNCH_TTS_AUDIT.md` and `benchmarks/audit-results.json`):
+## What's wired
+
+- **Mastering console (`src/components/`)**: 2.39:1 monitor with 4 view modes (`Master`, `Blindfold`, `SDH Mute`, `Theater`), click-to-seek dual-track Web Audio timeline (`A2 · AD` vs `A1 · DIAL`), and 3 preloaded two-voice scenes under `public/demo/`.
+- **Zero-FFmpeg WAV clock (`src/audio/wavClock.mjs`, `src/lib/wavPeaks.ts`)**: Walks RIFF/WAV `fmt ` and `data` subchunks (handles metadata chunks, odd-byte padding, and truncated buffers) to compute exact ms duration.
+- **Preflight linter (`src/compiler/preflightLinter.mjs`)**: Strips stray Markdown, checks inline tags, blocks closed sound cues like `[/LAUGH]`, and enforces the 500-char ceiling before hitting the API.
+- **Four Sarvam AI API routes (`src/app/api/`)**:
+  - `POST /api/synthesize` — Sarvam's latest TTS model (env-configured) with 90s timeout, logging latency, `request_id`, and `warnings`.
+  - `POST /api/tighten` — Sarvam 105B copy-tightening sized to the measured overrun, preserving outer emotion tags and sound cues.
+  - `POST /api/translate` — Mayura (`mayura:v1`, `modern-colloquial`) across 11 Indian languages (`hi-IN`, `en-IN`, `bn-IN`, `ta-IN`, `te-IN`, `mr-IN`, `kn-IN`, `ml-IN`, `gu-IN`, `pa-IN`, `od-IN`) without mangling speech markup.
+  - `POST /api/analyze-clip` — Saaras v4 (`saaras:v4`, `timestamp_granularity="word"`) for two jobs: uploading your own <=30s scene clip to auto-detect silence gaps, and round-trip checking how many words of a synthesized `<whisper>` clip remain intelligible.
+- **Sidecar exports (`src/lib/export.ts`)**: Client-side `.srt`, `.vtt`, and MIB-2026 `.receipt.json` downloads.
+
+## Expressive tag duration audit
+
+Captured via `npm run audit` (`n=1` per cell at `pace=1.0`; raw logs in `benchmarks/PRELAUNCH_TTS_AUDIT.md` and `benchmarks/audit-results.json`):
 
 | Case | Lang | Tag | WAV Duration | vs Neutral | Latency | Warnings |
 | :--- | :--- | :--- | ---: | ---: | ---: | :--- |
@@ -30,33 +37,34 @@ Measured via `npm run audit` (`n=1` per cell, `pace=1.0`, full logs in `benchmar
 | `en-whisper` | en-IN | `<whisper>` | 5360 ms | +1120 ms (+26.4%) | 759 ms | `[]` |
 | `neg-closed-cue` | hi-IN | `[/LAUGH]` | blocked locally | — | 0 ms | rejected pre-flight |
 
-## Local Setup
+## Local setup
 
 Requires Node 20+.
 
 ```bash
 npm install
 cp .env.example .env.local
-# add SARVAM_API_KEY in .env.local
+# set SARVAM_API_KEY in .env.local
 npm run dev
 ```
 
-Useful commands:
+Scripts:
 
 ```bash
-npm test          # unit tests for WAV header parsing, window fit, and linter
-npm run typecheck # TypeScript check
-npm run build     # production Next.js build
-npm run stems     # regenerate static demo stems into public/demo/
+npm test          # unit tests (WAV clock, preflight linter, Saaras gap finder)
+npm run typecheck # TypeScript strict check
+npm run build     # Next.js production build
+npm run stems     # generate static demo stems in public/demo/
 npm run audit     # run the expressive tag duration audit
 ```
 
-## Environment Variables
+## Env vars
 
-- `SARVAM_API_KEY` (required for live synthesis, tightening, and translation)
-- `SARVAM_BETA_TTS_MODEL` (optional private model override for Sarvam's latest TTS model)
+- `SARVAM_API_KEY` (required for live synthesis, tightening, translation, and Saaras clip analysis)
+- `SARVAM_BETA_TTS_MODEL` (optional override for Sarvam's latest TTS model)
 - `SARVAM_CHAT_MODEL` (optional; defaults to `sarvam-105b-conversations`)
 - `SARVAM_TRANSLATE_MODEL` (optional; defaults to `mayura:v1`)
+- `SARVAM_STT_MODEL` (optional; defaults to `saaras:v4`)
 
 Preloaded audio stems in `public/demo/` play with zero API calls. Synthesized audio is AI-generated and is not stored on the server.
 

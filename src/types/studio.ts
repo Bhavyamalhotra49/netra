@@ -39,6 +39,15 @@ export interface SynthesisTelemetry {
   source: "cache" | "live" | "none";
 }
 
+export interface SaarasCheck {
+  percent: number;
+  matched: number;
+  total: number;
+  heard: string;
+  latencyMs: number;
+  requestId: string | null;
+}
+
 export interface ClientLintState {
   valid: boolean;
   charCount: number;

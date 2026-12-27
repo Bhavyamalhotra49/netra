@@ -9,6 +9,7 @@ interface MultitrackTimelineProps {
   gapMs: number;
   adDurationMs: number;
   actorDurationMs: number;
+  actorOffsetMs?: number;
   adPeaks: number[];
   actorPeaks: number[];
   elapsedMs: number;
@@ -25,6 +26,7 @@ export function MultitrackTimeline({
   gapMs,
   adDurationMs,
   actorDurationMs,
+  actorOffsetMs,
   adPeaks,
   actorPeaks,
   elapsedMs,
@@ -39,15 +41,22 @@ export function MultitrackTimeline({
   const adCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const actorCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const effectiveActorOffset = actorOffsetMs ?? gapMs;
   const hasActorAudio = actorDurationMs > 0 && actorPeaks.length > 0;
   const deltaMs = gapMs - adDurationMs;
   const isOverflow = adDurationMs > 0 && deltaMs < 0;
   const slotActorMs = actorDurationMs > 0 ? actorDurationMs : 2200;
-  const timelineMaxMs = Math.max(10000, gapMs + slotActorMs + 800, adDurationMs + 800);
+  const timelineMaxMs = Math.max(
+    10000,
+    effectiveActorOffset + slotActorMs + 800,
+    gapMs + 2200,
+    adDurationMs + 800
+  );
 
   const gapPct = Math.min(100, (gapMs / timelineMaxMs) * 100);
+  const actorLeftPct = Math.min(100, (effectiveActorOffset / timelineMaxMs) * 100);
   const adWidthPct = Math.min(100, (adDurationMs / timelineMaxMs) * 100);
-  const actorWidthPct = Math.min(100 - gapPct, (slotActorMs / timelineMaxMs) * 100);
+  const actorWidthPct = Math.min(100 - actorLeftPct, (slotActorMs / timelineMaxMs) * 100);
   const playheadPct = Math.min(100, Math.max(0, (elapsedMs / timelineMaxMs) * 100));
   const actorColliding = isPlaying && elapsedMs >= gapMs && isOverflow && elapsedMs <= adDurationMs;
   const actorClean = isPlaying && elapsedMs >= gapMs && !isOverflow && adDurationMs > 0;
@@ -214,7 +223,7 @@ export function MultitrackTimeline({
               </div>
             ) : (
               <div className="h-full flex items-center pl-3 font-mono text-[10px] text-ink-faint">
-                No audio yet — run Synthesize Beat or npm run stems
+                No audio yet — click Synthesize Beat
               </div>
             )}
           </div>
@@ -230,7 +239,7 @@ export function MultitrackTimeline({
                       ? "border-line-strong hatch-locked"
                       : "border-line border-dashed bg-transparent"
               }`}
-              style={{ left: `${gapPct}%`, width: `${actorWidthPct}%` }}
+              style={{ left: `${actorLeftPct}%`, width: `${actorWidthPct}%` }}
             >
               <canvas ref={actorCanvasRef} className="w-full h-full block" />
               <span

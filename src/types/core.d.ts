@@ -19,6 +19,43 @@ declare module "../audio/wavClock.mjs" {
   export function evaluateWindowFit(durationMs: number, windowMs: number): WindowFitResult;
 }
 
+declare module "../audio/gapFinder.mjs" {
+  export interface WordTiming {
+    text: string;
+    start: number;
+    end: number;
+  }
+
+  export interface SilenceGap {
+    startMs: number;
+    endMs: number;
+    durationMs: number;
+    kind: "opening" | "pause" | "trailing";
+  }
+
+  export interface GapAnalysis {
+    openingGapMs: number;
+    actorStartMs: number;
+    recommendedGapMs: number;
+    gaps: SilenceGap[];
+  }
+
+  export interface RecallScore {
+    percent: number;
+    matched: number;
+    total: number;
+    missed: string[];
+  }
+
+  export function findSilenceGaps(
+    words?: WordTiming[],
+    clipDurationMs?: number,
+    minGapMs?: number
+  ): GapAnalysis;
+
+  export function scoreTranscriptRecall(expectedText: string, heardText: string): RecallScore;
+}
+
 declare module "../compiler/preflightLinter.mjs" {
   export interface LintResult {
     valid: boolean;

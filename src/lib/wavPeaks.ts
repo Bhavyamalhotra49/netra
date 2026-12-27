@@ -95,7 +95,7 @@ export function parseWavHeader(buffer: ArrayBuffer): WavHeaderInfo | null {
       byteRate = view.getUint32(body + 8, true);
       bitsPerSample = view.getUint16(body + 14, true);
     } else if (id === "data") {
-      dataBytes = size;
+      dataBytes = Math.min(size, Math.max(0, buffer.byteLength - body));
       break;
     }
     // RIFF chunks are word-aligned (odd sizes include 1 pad byte)

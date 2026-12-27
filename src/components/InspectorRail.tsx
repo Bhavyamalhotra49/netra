@@ -3,7 +3,7 @@
 import { AlertTriangle, Check, Download, Loader2 } from "lucide-react";
 import { INDIC_LANGUAGES, type IndicLangCode } from "@/lib/sarvam/markup";
 import { INLINE_TAGS, VERIFIED_SPEAKERS } from "@/lib/speakers";
-import type { ClientLintState, SynthesisTelemetry, WavHeaderInfo } from "@/types/studio";
+import type { ClientLintState, SaarasCheck, SynthesisTelemetry, WavHeaderInfo } from "@/types/studio";
 
 interface InspectorRailProps {
   adText: string;
@@ -22,6 +22,10 @@ interface InspectorRailProps {
   lint: ClientLintState;
   wavInfo: WavHeaderInfo | null;
   telemetry: SynthesisTelemetry;
+  saarasCheck: SaarasCheck | null;
+  isVerifyingAd: boolean;
+  canVerifyAd: boolean;
+  onVerifyAd: () => void;
   statusMessage: string;
   isError: boolean;
   isSynthesizing: boolean;
@@ -47,6 +51,10 @@ export function InspectorRail({
   lint,
   wavInfo,
   telemetry,
+  saarasCheck,
+  isVerifyingAd,
+  canVerifyAd,
+  onVerifyAd,
   statusMessage,
   isError,
   isSynthesizing,
@@ -226,15 +234,27 @@ export function InspectorRail({
         </section>
 
         <section className="flex flex-col gap-2">
-          <button
-            type="button"
-            disabled={isSynthesizing || !lint.valid || !hasApiKey}
-            onClick={onSynthesize}
-            className="w-full py-2 px-3 rounded-[3px] bg-tally text-[#09090a] font-medium text-[12.5px] flex items-center justify-center gap-2 hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-[filter]"
-          >
-            {isSynthesizing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            {isSynthesizing ? "Synthesizing..." : "Synthesize Beat"}
-          </button>
+          <div className="grid grid-cols-[1fr_auto] gap-1.5">
+            <button
+              type="button"
+              disabled={isSynthesizing || !lint.valid || !hasApiKey}
+              onClick={onSynthesize}
+              className="py-2 px-3 rounded-[3px] bg-tally text-[#09090a] font-medium text-[12.5px] flex items-center justify-center gap-2 hover:brightness-105 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-[filter]"
+            >
+              {isSynthesizing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {isSynthesizing ? "Synthesizing..." : "Synthesize Beat"}
+            </button>
+            <button
+              type="button"
+              disabled={!hasApiKey || !canVerifyAd || isVerifyingAd}
+              onClick={onVerifyAd}
+              title="Run synthesized AD through Saaras v4 to verify word intelligibility"
+              className="py-2 px-2.5 rounded-[3px] bg-raised border border-line text-ink-muted hover:text-ink hover:border-line-strong disabled:opacity-40 disabled:cursor-not-allowed font-mono text-[10.5px] flex items-center gap-1 cursor-pointer"
+            >
+              {isVerifyingAd && <Loader2 className="w-3 h-3 animate-spin" />}
+              Verify
+            </button>
+          </div>
           <p className={`font-mono text-[10.5px] min-h-[16px] ${isError ? "text-fail" : "text-ink-muted"}`}>
             {statusMessage}
           </p>
@@ -271,6 +291,21 @@ export function InspectorRail({
                   : telemetry.source === "cache"
                     ? "local cache"
                     : "—"}
+              </dd>
+            </div>
+            <div className="flex justify-between px-2.5 py-1.5">
+              <dt className="text-ink-faint">Saaras ASR</dt>
+              <dd
+                className={`tabular-nums ${
+                  !saarasCheck
+                    ? "text-ink-muted"
+                    : saarasCheck.percent >= 80
+                      ? "text-pass"
+                      : "text-tally"
+                }`}
+                title={saarasCheck ? `Heard: ${saarasCheck.heard}` : "Click Verify to check AD clarity"}
+              >
+                {saarasCheck ? `${saarasCheck.percent}% (${saarasCheck.matched}/${saarasCheck.total})` : "—"}
               </dd>
             </div>
             <div className="flex justify-between px-2.5 py-1.5">

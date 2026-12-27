@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Pause, Play, RotateCcw, VolumeX, X } from "lucide-react";
+import { Check, Loader2, Pause, Play, RotateCcw, Upload, VolumeX, X } from "lucide-react";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
 import { StageMonitor } from "@/components/StageMonitor";
 import { buildComplianceReceipt, buildSrt, buildVtt, downloadTextFile } from "@/lib/export";
-import { type IndicLangCode } from "@/lib/sarvam/markup";
+import { VALID_LANG_SET, type IndicLangCode } from "@/lib/sarvam/markup";
 import { SCENE_CUES } from "@/lib/scenes";
 import {
   base64ToArrayBuffer,
@@ -15,7 +15,7 @@ import {
   lintBeatClient,
   parseWavHeader,
 } from "@/lib/wavPeaks";
-import type { SynthesisTelemetry, ViewMode, WavHeaderInfo } from "@/types/studio";
+import type { CueScene, SaarasCheck, SynthesisTelemetry, ViewMode, WavHeaderInfo } from "@/types/studio";
 
 const MODES: { id: ViewMode; label: string; key: string }[] = [
   { id: "master", label: "Master", key: "1" },
@@ -24,7 +24,6 @@ const MODES: { id: ViewMode; label: string; key: string }[] = [
   { id: "theater", label: "Theater", key: "4" },
 ];
 
-// Try static /demo/* CDN files first so Vercel doesn't need fs tracing; fall back to local out/ route.
 async function fetchStemBuffer(sceneId: string, track: "ad" | "actor"): Promise<ArrayBuffer | null> {
   const urls = [`/demo/${sceneId}-${track}.wav`];
   if (sceneId === "varanasi-station") {
@@ -37,18 +36,25 @@ async function fetchStemBuffer(sceneId: string, track: "ad" | "actor"): Promise<
       const r = await fetch(url, { cache: "no-store" });
       if (r.ok) return await r.arrayBuffer();
     } catch {
-      // fall through to next candidate
+      // try next candidate
     }
   }
   return null;
 }
 
 export function StudioShell() {
+  const [customScene, setCustomScene] = useState<CueScene | null>(null);
   const [activeSceneId, setActiveSceneId] = useState(SCENE_CUES[0].id);
-  const scene = useMemo(
-    () => SCENE_CUES.find((c) => c.id === activeSceneId) ?? SCENE_CUES[0],
-    [activeSceneId]
+
+  const allScenes = useMemo(
+    () => (customScene ? [...SCENE_CUES, customScene] : SCENE_CUES),
+    [customScene]
   );
+  const scene = useMemo(
+    () => allScenes.find((c) => c.id === activeSceneId) ?? SCENE_CUES[0],
+    [activeSceneId, allScenes]
+  );
+  const actorStartsAtZero = activeSceneId === "custom-upload";
 
   const [mode, setMode] = useState<ViewMode>("master");
   const [adText, setAdText] = useState(scene.adText);
@@ -62,6 +68,8 @@ export function StudioShell() {
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [isTightening, setIsTightening] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [isAnalyzingClip, setIsAnalyzingClip] = useState(false);
+  const [isVerifyingAd, setIsVerifyingAd] = useState(false);
   const [statusMessage, setStatusMessage] = useState("Loading preview stems...");
   const [isError, setIsError] = useState(false);
 
@@ -69,6 +77,7 @@ export function StudioShell() {
   const [actorDurationMs, setActorDurationMs] = useState(0);
   const [adPeaks, setAdPeaks] = useState<number[]>([]);
   const [actorPeaks, setActorPeaks] = useState<number[]>([]);
+  const [saarasCheck, setSaarasCheck] = useState<SaarasCheck | null>(null);
   const [telemetry, setTelemetry] = useState<SynthesisTelemetry>({
     latencyMs: null,
     requestId: null,
@@ -81,10 +90,13 @@ export function StudioShell() {
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const adBufferRef = useRef<AudioBuffer | null>(null);
+  const adRawBytesRef = useRef<ArrayBuffer | null>(null);
   const actorBufferRef = useRef<AudioBuffer | null>(null);
+  const customActorBufferRef = useRef<AudioBuffer | null>(null);
   const adSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const actorSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const bedSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const startOffsetRef = useRef(0);
   const startCtxTimeRef = useRef(0);
   const rafRef = useRef(0);
@@ -92,7 +104,8 @@ export function StudioShell() {
 
   const lint = useMemo(() => lintBeatClient(adText), [adText]);
   const adDurationMs = wavInfo?.durationMs ?? 0;
-  const totalMs = Math.max(adDurationMs, gapMs + (actorDurationMs || 2200));
+  const actorOffsetMs = actorStartsAtZero ? 0 : gapMs;
+  const totalMs = Math.max(adDurationMs, actorOffsetMs + (actorDurationMs || 2200), gapMs + 1500);
   const deltaMs = adDurationMs > 0 ? gapMs - adDurationMs : 0;
   const fits = adDurationMs === 0 || deltaMs >= 0;
   const recommendedPace =
@@ -133,13 +146,26 @@ export function StudioShell() {
     async (sceneId: string, apiAvailable: boolean) => {
       const seq = ++loadSeqRef.current;
       adBufferRef.current = null;
+      adRawBytesRef.current = null;
       actorBufferRef.current = null;
       setAdPeaks([]);
       setActorPeaks([]);
       setWavInfo(null);
       setActorDurationMs(0);
+      setSaarasCheck(null);
       setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "none" });
       setIsError(false);
+
+      if (sceneId === "custom-upload") {
+        const uploaded = customActorBufferRef.current;
+        if (uploaded) {
+          actorBufferRef.current = uploaded;
+          setActorPeaks(extractPeaks(uploaded, 96));
+          setActorDurationMs(Math.round(uploaded.duration * 1000));
+        }
+        setStatusMessage("Uploaded clip active — click Synthesize Beat to test AD fit.");
+        return;
+      }
 
       const [adBytes, actorBytes] = await Promise.all([
         fetchStemBuffer(sceneId, "ad"),
@@ -154,16 +180,16 @@ export function StudioShell() {
       if (adBytes) {
         try {
           const hdr = parseWavHeader(adBytes.slice(0));
-          // decodeAudioData detaches its input buffer, so copy first
           const decoded = await ctx.decodeAudioData(adBytes.slice(0));
           if (seq !== loadSeqRef.current) return;
+          adRawBytesRef.current = adBytes.slice(0);
           adBufferRef.current = decoded;
           setAdPeaks(extractPeaks(decoded, 128));
           setWavInfo(hdr);
           setTelemetry({ latencyMs: null, requestId: null, warnings: [], source: "cache" });
           loadedAd = true;
         } catch {
-          // corrupted stem falls back to empty state
+          // leave empty
         }
       }
 
@@ -176,7 +202,7 @@ export function StudioShell() {
           setActorDurationMs(Math.round(decoded.duration * 1000));
           loadedActor = true;
         } catch {
-          // leave actor slot empty
+          // leave empty
         }
       }
 
@@ -185,7 +211,7 @@ export function StudioShell() {
       } else if (loadedAd) {
         setStatusMessage("Loaded AD stem (no actor stem yet).");
       } else if (apiAvailable) {
-        setStatusMessage("No stem cached — click Synthesize Beat or run npm run stems.");
+        setStatusMessage("No stem cached — click Synthesize Beat.");
       } else {
         setStatusMessage("Add SARVAM_API_KEY in .env.local to synthesize.");
       }
@@ -212,7 +238,7 @@ export function StudioShell() {
       startOffsetRef.current = clampedOffset;
       startCtxTimeRef.current = now;
 
-      if (mode !== "sdh") {
+      if (mode !== "sdh" && !actorStartsAtZero) {
         const noiseLen = ctx.sampleRate * 2;
         const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
         const nd = noiseBuf.getChannelData(0);
@@ -249,7 +275,7 @@ export function StudioShell() {
       }
 
       if (actorBuf) {
-        const actorStartMs = gapMs;
+        const actorStartMs = actorOffsetMs;
         const actorEndMs = actorStartMs + actorBuf.duration * 1000;
         if (clampedOffset < actorEndMs) {
           const actorGain = ctx.createGain();
@@ -281,7 +307,7 @@ export function StudioShell() {
       };
       rafRef.current = requestAnimationFrame(tick);
     },
-    [ensureAudioCtx, gapMs, mode, stopSources, totalMs]
+    [actorOffsetMs, actorStartsAtZero, ensureAudioCtx, mode, stopSources, totalMs]
   );
 
   const togglePlay = useCallback(() => {
@@ -348,7 +374,7 @@ export function StudioShell() {
   }, [resetPlayback, togglePlay]);
 
   const handleSelectScene = (sceneId: string) => {
-    const next = SCENE_CUES.find((c) => c.id === sceneId);
+    const next = allScenes.find((c) => c.id === sceneId);
     if (!next) return;
     resetPlayback();
     setActiveSceneId(next.id);
@@ -359,6 +385,133 @@ export function StudioShell() {
     setGapMs(next.gapMs);
     setPace(1.0);
     void loadSceneStems(next.id, hasApiKey);
+  };
+
+  const handleImportClip = async (file: File) => {
+    resetPlayback();
+    setIsAnalyzingClip(true);
+    setIsError(false);
+    setStatusMessage("Scanning dialogue timestamps via Saaras v4...");
+
+    try {
+      const rawBytes = await file.arrayBuffer();
+      const decoded = await ensureAudioCtx().decodeAudioData(rawBytes.slice(0));
+      const clipDurationMs = Math.round(decoded.duration * 1000);
+      if (clipDurationMs > 31_000) {
+        throw new Error("Clip exceeds 30s REST limit — trim to <=30s.");
+      }
+
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("clipDurationMs", String(clipDurationMs));
+
+      const res = await fetch("/api/analyze-clip", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Saaras clip analysis failed.");
+
+      const detectedLang: "hi-IN" | "en-IN" =
+        data.languageCode === "en-IN" ? "en-IN" : "hi-IN";
+      const detectedGap = Number(data.analysis?.recommendedGapMs) || 4000;
+      const cleanName = file.name.replace(/\.[^.]+$/, "").slice(0, 22) || "Uploaded Clip";
+
+      const uploadedScene: CueScene = {
+        id: "custom-upload",
+        index: "04",
+        title: cleanName,
+        slugline: `CUSTOM CLIP · ${file.name.toUpperCase()}`,
+        timeOfDay: "UPLOAD",
+        languageCode: detectedLang,
+        defaultSpeaker: detectedLang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm",
+        gapMs: detectedGap,
+        adText:
+          detectedLang === "en-IN"
+            ? "<whisper>In the brief silence before speech begins, the room holds still.</whisper>"
+            : "<whisper>संवाद शुरू होने से पहले कमरे में गहरी ख़ामोशी छाई है।</whisper>",
+        tightAdText:
+          detectedLang === "en-IN"
+            ? "<whisper>The room holds still.</whisper>"
+            : "<whisper>कमरे में ख़ामोशी है।</whisper>",
+        actorName: "Uploaded",
+        actorCaption: data.transcript || "(No speech detected in clip)",
+        ambienceLabel: "imported mix",
+        hasLocalAudio: true,
+      };
+
+      customActorBufferRef.current = decoded;
+      adBufferRef.current = null;
+      adRawBytesRef.current = null;
+      actorBufferRef.current = decoded;
+
+      setCustomScene(uploadedScene);
+      setActiveSceneId("custom-upload");
+      setAdText(uploadedScene.adText);
+      setSpeaker(uploadedScene.defaultSpeaker);
+      setLanguageCode(
+        typeof data.languageCode === "string" && VALID_LANG_SET.has(data.languageCode)
+          ? (data.languageCode as IndicLangCode)
+          : detectedLang
+      );
+      setTargetLang(detectedLang === "hi-IN" ? "en-IN" : "hi-IN");
+      setGapMs(detectedGap);
+      setPace(1.0);
+      setAdPeaks([]);
+      setWavInfo(null);
+      setActorPeaks(extractPeaks(decoded, 96));
+      setActorDurationMs(clipDurationMs);
+      setSaarasCheck(null);
+      setTelemetry({
+        latencyMs: data.latencyMs,
+        requestId: data.requestId ?? null,
+        warnings: [],
+        source: "live",
+      });
+      setStatusMessage(
+        `Saaras v4 · ${data.words?.length ?? 0} words · gap ${detectedGap} ms (${data.latencyMs} ms)`
+      );
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(err instanceof Error ? err.message : "Clip import failed.");
+    } finally {
+      setIsAnalyzingClip(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const handleVerifyAd = async () => {
+    const raw = adRawBytesRef.current;
+    if (!raw) return;
+    setIsVerifyingAd(true);
+    setIsError(false);
+    setStatusMessage("Checking AD clarity via Saaras v4...");
+
+    try {
+      const fd = new FormData();
+      fd.append("file", new Blob([raw], { type: "audio/wav" }), "ad-beat.wav");
+      fd.append("languageCode", languageCode);
+      fd.append("expectedText", adText);
+
+      const res = await fetch("/api/analyze-clip", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Saaras verification failed.");
+
+      const score = data.recall ?? { percent: 0, matched: 0, total: 0 };
+      setSaarasCheck({
+        percent: score.percent,
+        matched: score.matched,
+        total: score.total,
+        heard: data.transcript || "",
+        latencyMs: data.latencyMs,
+        requestId: data.requestId ?? null,
+      });
+      setStatusMessage(
+        `Saaras v4 heard ${score.percent}% (${score.matched}/${score.total} words · ${data.latencyMs} ms)`
+      );
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(err instanceof Error ? err.message : "Verification failed.");
+    } finally {
+      setIsVerifyingAd(false);
+    }
   };
 
   const handleTighten = async () => {
@@ -389,6 +542,7 @@ export function StudioShell() {
 
       setAdText(data.tightenedText);
       setPace(1.0);
+      setSaarasCheck(null);
       setTelemetry({
         latencyMs: data.latencyMs,
         requestId: data.requestId ?? null,
@@ -425,6 +579,7 @@ export function StudioShell() {
 
       setAdText(data.translatedText);
       setLanguageCode(targetLang);
+      setSaarasCheck(null);
       setTelemetry({
         latencyMs: data.latencyMs,
         requestId: data.requestId ?? null,
@@ -444,6 +599,7 @@ export function StudioShell() {
     resetPlayback();
     setIsSynthesizing(true);
     setIsError(false);
+    setSaarasCheck(null);
     setStatusMessage("Calling Sarvam's latest TTS model...");
 
     try {
@@ -462,6 +618,7 @@ export function StudioShell() {
       if (!res.ok) throw new Error(data.error || "Synthesis request failed.");
 
       const ab = base64ToArrayBuffer(data.audioBase64);
+      adRawBytesRef.current = ab.slice(0);
       const decoded = await ensureAudioCtx().decodeAudioData(ab.slice(0));
       adBufferRef.current = decoded;
       setAdPeaks(extractPeaks(decoded, 128));
@@ -575,7 +732,7 @@ export function StudioShell() {
                 Scene Cues
               </div>
               <div className="flex flex-col gap-0.5">
-                {SCENE_CUES.map((c) => {
+                {allScenes.map((c) => {
                   const active = c.id === activeSceneId;
                   return (
                     <button
@@ -599,6 +756,31 @@ export function StudioShell() {
                   );
                 })}
               </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleImportClip(f);
+                }}
+              />
+              <button
+                type="button"
+                disabled={!hasApiKey || isAnalyzingClip}
+                onClick={() => fileInputRef.current?.click()}
+                className="mt-2 w-full px-2 py-1.5 rounded-[3px] border border-dashed border-line-strong text-ink-muted hover:text-ink hover:border-tally/50 disabled:opacity-40 disabled:cursor-not-allowed font-mono text-[10px] flex items-center justify-center gap-1.5 cursor-pointer"
+                title="Upload a <=30s audio clip; Saaras v4 detects the silence gap automatically"
+              >
+                {isAnalyzingClip ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Upload className="w-3 h-3" />
+                )}
+                {isAnalyzingClip ? "Scanning clip..." : "Import Clip (Saaras)"}
+              </button>
             </section>
 
             <div className="h-px bg-line" />
@@ -696,6 +878,7 @@ export function StudioShell() {
             gapMs={gapMs}
             adDurationMs={adDurationMs}
             actorDurationMs={actorDurationMs}
+            actorOffsetMs={actorOffsetMs}
             adPeaks={adPeaks}
             actorPeaks={actorPeaks}
             elapsedMs={elapsedMs}
@@ -733,6 +916,10 @@ export function StudioShell() {
           lint={lint}
           wavInfo={wavInfo}
           telemetry={telemetry}
+          saarasCheck={saarasCheck}
+          isVerifyingAd={isVerifyingAd}
+          canVerifyAd={Boolean(wavInfo)}
+          onVerifyAd={() => void handleVerifyAd()}
           statusMessage={statusMessage}
           isError={isError}
           isSynthesizing={isSynthesizing}
