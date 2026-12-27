@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Download, FileText, Film, Globe2, Loader2, Monitor, Pause, Play, RotateCcw, Sparkles, Upload, VolumeX } from "lucide-react";
+import { ChevronDown, Download, FileText, Film, Globe2, HelpCircle, Loader2, Monitor, Pause, Play, RotateCcw, Sparkles, Upload, VolumeX } from "lucide-react";
 import { formatSmpte, parseGlossaryTerms } from "@/audio/broadcastCore.mjs";
+import { applyCbfcCutToGap } from "@/audio/cbfcConform.mjs";
 import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
 import { EntryLauncher } from "@/components/EntryLauncher";
@@ -12,6 +13,7 @@ import { MissionStrip } from "@/components/MissionStrip";
 import { PeakMeter } from "@/components/PeakMeter";
 import { StageMonitor } from "@/components/StageMonitor";
 import { buildComplianceReceipt, buildReelSrt, buildSrt, buildVtt, downloadTextFile } from "@/lib/export";
+import { buildSarvamBenchmarkJson, openDirectorQcCertificate } from "@/lib/qcReport";
 import { VALID_LANG_SET, type IndicLangCode } from "@/lib/sarvam/markup";
 import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 import { SCENE_CUES } from "@/lib/scenes";
@@ -85,6 +87,7 @@ export function StudioShell() {
   const [autoDuck, setAutoDuck] = useState(true);
   const [register, setRegister] = useState<TranslationRegister>("formal");
   const [glossaryText, setGlossaryText] = useState("Varanasi, Ritu");
+  const [cbfcTrimAppliedMs, setCbfcTrimAppliedMs] = useState(0);
 
   const [hasApiKey, setHasApiKey] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
@@ -372,6 +375,7 @@ export function StudioShell() {
     setLanguageCode(next.languageCode);
     setTargetLang(next.languageCode === "hi-IN" ? "en-IN" : "hi-IN");
     setGapMs(next.gapMs);
+    setCbfcTrimAppliedMs(0);
     setPace(1.0);
     void loadSceneStems(next.id, hasApiKey, next.hasLocalAudio);
   };
@@ -711,9 +715,45 @@ export function StudioShell() {
     finally { setIsSynthesizing(false); }
   };
 
-  const handleExport = async (format: "srt" | "vtt" | "json" | "wav" | "reel") => {
+  const handleSimulateCbfcCut = () => {
+    const res = applyCbfcCutToGap(gapMs, 1500, 2000);
+    if (res.actualTrimMs === 0) return;
+    setGapMs(res.nextGapMs);
+    setCbfcTrimAppliedMs((prev) => prev + res.actualTrimMs);
+    setIsError(false);
+    setStatusMessage(`CBFC trim applied (-${(res.actualTrimMs / 1000).toFixed(2)}s) → gap shrunk to ${(res.nextGapMs / 1000).toFixed(2)}s. Click Auto-Fit to re-conform.`);
+  };
+
+  const handleResetCbfcCut = () => {
+    setGapMs(scene.gapMs);
+    setCbfcTrimAppliedMs(0);
+    setIsError(false);
+    setStatusMessage(`Restored original ${(scene.gapMs / 1000).toFixed(2)}s gap.`);
+  };
+
+  const handleExport = async (format: "srt" | "vtt" | "json" | "wav" | "reel" | "qc" | "bench") => {
     setExportOpen(false);
     const base = `netra-${scene.id}-${languageCode.toLowerCase()}`;
+    if (format === "qc") {
+      openDirectorQcCertificate({
+        scene, adText, languageCode, speaker, gapMs, fps, autoDuck, register,
+        glossaryTerms: parseGlossaryTerms(glossaryText),
+        wavInfo, saarasCheck, dubRows, cbfcTrimAppliedMs,
+      });
+      setIsError(false);
+      setStatusMessage("Opened printable MIB-2026 Director QC & Sign-Off Sheet.");
+      return;
+    }
+    if (format === "bench") {
+      downloadTextFile(
+        `netra-${scene.id}-sarvam-benchmark.json`,
+        buildSarvamBenchmarkJson({ scene, languageCode, gapMs, fps, register, wavInfo, saarasCheck, dubRows }),
+        "application/json"
+      );
+      setIsError(false);
+      setStatusMessage("Exported empirical cross-script timing benchmark JSON.");
+      return;
+    }
     if (format === "reel") {
       let cursorMs = 0;
       const items = allScenes.map((c) => {
@@ -793,7 +833,16 @@ export function StudioShell() {
           </button>
         </nav>
 
-        <div className="flex items-center gap-2.5 relative">
+        <div className="flex items-center gap-2 relative">
+          <button
+            type="button"
+            onClick={() => setShowLauncher(true)}
+            title="Show NETRA overview & quick start"
+            className="btn-detent h-[28px] px-2 rounded-[4px] bg-well border border-line hover:border-line-strong text-ink-muted hover:text-ink text-[11px] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Overview</span>
+          </button>
           <span className="hidden md:inline-flex items-center gap-1.5 font-mono text-[10px] text-ink-muted px-2 py-1">
             <span className={`w-1.5 h-1.5 rounded-full ${isPlaying ? "bg-tally tally-live" : hasApiKey ? "bg-pass" : "bg-ink-faint"}`} />
             {isPlaying ? "ON AIR" : hasApiKey ? "LIVE" : "DEMO"}
@@ -828,8 +877,14 @@ export function StudioShell() {
                     <span>MIB-2026 Receipt</span><span className="font-mono text-[10px] text-ink-faint">.JSON</span>
                   </button>
                   <div className="my-1 h-px bg-line" />
+                  <button type="button" onClick={() => void handleExport("qc")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
+                    <span className="text-pass font-medium">Director QC Sheet</span><span className="font-mono text-[10px] text-ink-faint">PDF</span>
+                  </button>
                   <button type="button" onClick={() => void handleExport("reel")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
                     <span>Full Reel ({allScenes.length} cues)</span><span className="font-mono text-[10px] text-ink-faint">.SRT</span>
+                  </button>
+                  <button type="button" onClick={() => void handleExport("bench")} className="w-full text-left px-3 py-1.5 hover:bg-raised flex justify-between items-center cursor-pointer">
+                    <span>Timing Benchmark</span><span className="font-mono text-[10px] text-ink-faint">.JSON</span>
                   </button>
                 </div>
               </>
@@ -984,7 +1039,7 @@ export function StudioShell() {
                 scene={scene} gapMs={gapMs} adDurationMs={adDurationMs} actorDurationMs={actorDurationMs} actorOffsetMs={actorOffsetMs}
                 adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} isPlaying={isPlaying}
                 isAutoFitting={isAutoFitting} hasApiKey={hasApiKey} autoFitTrace={autoFitTrace}
-                recommendedPace={recommendedPace} onSeek={handleSeek} onAutoFit={() => void handleAutoFit()}
+                recommendedPace={recommendedPace} cbfcTrimAppliedMs={cbfcTrimAppliedMs} onSimulateCbfcCut={handleSimulateCbfcCut} onResetCbfcCut={handleResetCbfcCut} onSeek={handleSeek} onAutoFit={() => void handleAutoFit()}
                 onApplyAutoPace={() => { setPace(recommendedPace); setIsError(false); setStatusMessage(`Pace set to ${recommendedPace.toFixed(2)}× — click Synthesize.`); }}
               />
             </>

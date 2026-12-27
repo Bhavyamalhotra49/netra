@@ -112,3 +112,16 @@ declare module "@/audio/broadcastCore.mjs" {
   export function restoreGlossary(text: string, map: GlossaryEntry[]): string;
   export function formatSmpte(ms: number, fps?: 24 | 25 | 23.976): string;
 }
+
+declare module "@/audio/cbfcConform.mjs" {
+  export function applyCbfcCutToGap(currentGapMs: number, trimMs?: number, minGapMs?: number): {
+    previousGapMs: number;
+    nextGapMs: number;
+    actualTrimMs: number;
+  };
+  export function rippleReelAfterCut<T extends { startMs?: number; gapMs: number }>(
+    cues: T[],
+    cutAtMs: number,
+    cutDurationMs: number
+  ): { updated: T[]; affectedCount: number };
+}

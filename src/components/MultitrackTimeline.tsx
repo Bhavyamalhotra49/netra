@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Scissors } from "lucide-react";
 import type { AutoFitTrace, CueScene } from "@/types/studio";
 
 interface MultitrackTimelineProps {
@@ -20,6 +20,9 @@ interface MultitrackTimelineProps {
   recommendedPace: number;
   onSeek: (ms: number) => void;
   onAutoFit: () => void;
+  cbfcTrimAppliedMs: number;
+  onSimulateCbfcCut: () => void;
+  onResetCbfcCut: () => void;
   onApplyAutoPace: () => void;
 }
 
@@ -27,6 +30,7 @@ export function MultitrackTimeline({
   scene, gapMs, adDurationMs, actorDurationMs, actorOffsetMs,
   adPeaks, actorPeaks, elapsedMs, isPlaying, isAutoFitting,
   hasApiKey, autoFitTrace, recommendedPace,
+  cbfcTrimAppliedMs, onSimulateCbfcCut, onResetCbfcCut,
   onSeek, onAutoFit, onApplyAutoPace,
 }: MultitrackTimelineProps) {
   const laneRef = useRef<HTMLDivElement | null>(null);
@@ -123,7 +127,27 @@ export function MultitrackTimeline({
           )}
         </div>
 
-        {isOverflow && (
+        <div className="flex items-center gap-1.5">
+          {cbfcTrimAppliedMs > 0 ? (
+            <button
+              type="button"
+              onClick={onResetCbfcCut}
+              className="btn-detent px-2 py-1 text-[10.5px] font-mono rounded-[3px] border border-tally/50 bg-tally/12 text-tally hover:bg-tally/20 inline-flex items-center gap-1 cursor-pointer"
+              title="Undo simulated CBFC trim"
+            >
+              <Scissors className="w-3 h-3" /> CBFC -{(cbfcTrimAppliedMs / 1000).toFixed(1)}s · Undo
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSimulateCbfcCut}
+              className="btn-detent px-2 py-1 text-[10.5px] font-mono rounded-[3px] border border-line bg-raised text-ink-muted hover:text-tally hover:border-tally/45 inline-flex items-center gap-1 cursor-pointer"
+              title="Simulate a last-minute 1.5s CBFC censor trim to see instant ripple re-conform"
+            >
+              <Scissors className="w-3 h-3" /> CBFC Cut (-1.5s)
+            </button>
+          )}
+          {isOverflow && (
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -145,6 +169,7 @@ export function MultitrackTimeline({
             </button>
           </div>
         )}
+        </div>
       </div>
 
       <div className="grid grid-cols-[90px_1fr] gap-x-3 items-stretch">
