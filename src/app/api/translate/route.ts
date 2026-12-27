@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
         input: parts.inner,
         source_language_code: sourceLanguageCode,
         target_language_code: targetLanguageCode,
-        mode: "modern-colloquial",
+        mode: "formal",
         model,
         enable_preprocessing: true,
       }),

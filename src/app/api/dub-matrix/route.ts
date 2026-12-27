@@ -31,7 +31,7 @@ async function translateInner(opts: {
         source_language_code: opts.sourceLang,
         target_language_code: opts.targetLang,
         model: opts.model,
-        mode: "modern-colloquial",
+        mode: "formal",
       }),
       signal: controller.signal,
     });
