@@ -10,8 +10,9 @@ declare module "../audio/wavClock.mjs" {
 
   export interface WindowFitResult {
     fits: boolean;
-    deltaMs: number;
-    overflowMs: number;
+    durationMs: number;
+    windowMs: number;
+    marginMs: number;
     recommendedPace: number;
   }
 
@@ -25,35 +26,49 @@ declare module "../audio/gapFinder.mjs" {
     start: number;
     end: number;
   }
-
   export interface SilenceGap {
     startMs: number;
     endMs: number;
     durationMs: number;
     kind: "opening" | "pause" | "trailing";
   }
-
   export interface GapAnalysis {
     openingGapMs: number;
     actorStartMs: number;
     recommendedGapMs: number;
     gaps: SilenceGap[];
   }
-
   export interface RecallScore {
     percent: number;
     matched: number;
     total: number;
     missed: string[];
   }
-
-  export function findSilenceGaps(
-    words?: WordTiming[],
-    clipDurationMs?: number,
-    minGapMs?: number
-  ): GapAnalysis;
-
+  export function findSilenceGaps(words?: WordTiming[], clipDurationMs?: number, minGapMs?: number): GapAnalysis;
   export function scoreTranscriptRecall(expectedText: string, heardText: string): RecallScore;
+}
+
+declare module "../audio/srtGapExtractor.mjs" {
+  export interface SubtitleCue {
+    startMs: number;
+    endMs: number;
+    text: string;
+  }
+  export interface SilenceWindow {
+    index: number;
+    startMs: number;
+    endMs: number;
+    rawGapMs: number;
+    usableGapMs: number;
+    prevDialogue: string;
+    nextDialogue: string;
+  }
+  export function parseSubtitleCues(rawText: string): SubtitleCue[];
+  export function extractSilenceWindows(
+    rawText: string,
+    minGapMs?: number,
+    guardMs?: number
+  ): { cues: SubtitleCue[]; windows: SilenceWindow[] };
 }
 
 declare module "../compiler/preflightLinter.mjs" {
@@ -63,7 +78,6 @@ declare module "../compiler/preflightLinter.mjs" {
     issues: string[];
     charCount?: number;
   }
-
   export function lintExpressiveBeat(rawText: string): LintResult;
 }
 
@@ -75,13 +89,11 @@ declare module "../sarvam/ttsClient.mjs" {
     speaker: string;
     pace?: number;
   }
-
   export interface SynthesizeOutput {
     audioBuffer: Buffer;
     latencyMs: number;
     requestId: string | null;
     warnings: string[];
   }
-
   export function synthesizeExpressiveBeat(input: SynthesizeInput): Promise<SynthesizeOutput>;
 }

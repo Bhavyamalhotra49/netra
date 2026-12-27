@@ -133,3 +133,22 @@ export function downloadTextFile(filename: string, content: string, mime: string
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+export function buildReelSrt(
+  cues: { startMs: number; durationMs: number; text: string }[]
+): string {
+  const fmt = (ms: number) => {
+    const clamped = Math.max(0, Math.round(ms));
+    const h = Math.floor(clamped / 3600000);
+    const m = Math.floor((clamped % 3600000) / 60000);
+    const s = Math.floor((clamped % 60000) / 1000);
+    const rem = clamped % 1000;
+    return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":") + "," + String(rem).padStart(3, "0");
+  };
+  return cues
+    .map((c, idx) => {
+      const clean = c.text.replace(/<\/?[a-z]+>/gi, "").replace(/\s+/g, " ").trim();
+      return (idx + 1) + "\n" + fmt(c.startMs) + " --> " + fmt(c.startMs + Math.max(500, c.durationMs)) + "\n" + clean + "\n";
+    })
+    .join("\n");
+}

@@ -9,6 +9,7 @@ export interface CueScene {
   languageCode: "hi-IN" | "en-IN";
   defaultSpeaker: string;
   gapMs: number;
+  startMs?: number;
   adText: string;
   tightAdText: string;
   actorName: string;
@@ -67,6 +68,21 @@ export interface AutoFitTrace {
   converged: boolean;
   passes: AutoFitPass[];
   totalLatencyMs: number;
+}
+
+export interface DubMatrixRow {
+  languageCode: string;
+  label: string;
+  speaker: string;
+  text: string;
+  durationMs: number;
+  deltaMs: number;
+  fits: boolean;
+  latencyMs: number;
+  requestId: string | null;
+  audioBase64: string;
+  autoFitted?: boolean;
+  error?: string;
 }
 
 export interface ClientLintState {
