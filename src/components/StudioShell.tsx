@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Download, FileText, Globe2, Loader2, Monitor, Pause, Play, RotateCcw, Upload, VolumeX } from "lucide-react";
+import { ChevronDown, Download, FileText, Film, Globe2, Loader2, Monitor, Pause, Play, RotateCcw, Sparkles, Upload, VolumeX } from "lucide-react";
 import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
+import { EntryLauncher } from "@/components/EntryLauncher";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
 import { MissionStrip } from "@/components/MissionStrip";
@@ -50,7 +51,11 @@ async function fetchStemBuffer(sceneId: string, track: "ad" | "actor"): Promise<
 export function StudioShell() {
   const [workspaceTab, setWorkspaceTab] = useState<"stage" | "dubs">("stage");
   const [exportOpen, setExportOpen] = useState(false);
+  const [showLauncher, setShowLauncher] = useState(true);
   const [showGuide, setShowGuide] = useState(true);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoName, setVideoName] = useState<string | null>(null);
+  const [isDraftingReel, setIsDraftingReel] = useState(false);
   const [hasPlayedOnce, setHasPlayedOnce] = useState(false);
   const [hasFixedOnce, setHasFixedOnce] = useState(false);
   const [hasOpenedDubs, setHasOpenedDubs] = useState(false);
@@ -117,6 +122,7 @@ export function StudioShell() {
   const dubSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const srtInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const startOffsetRef = useRef(0);
   const startCtxTimeRef = useRef(0);
   const rafRef = useRef(0);
@@ -353,6 +359,61 @@ export function StudioShell() {
     setGapMs(next.gapMs);
     setPace(1.0);
     void loadSceneStems(next.id, hasApiKey, next.hasLocalAudio);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+    };
+  }, [videoUrl]);
+
+  const handleLoadVideo = (file: File) => {
+    resetPlayback();
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    const nextUrl = URL.createObjectURL(file);
+    setVideoUrl(nextUrl);
+    setVideoName(file.name);
+    setShowLauncher(false);
+    setWorkspaceTab("stage");
+    setIsError(false);
+    setStatusMessage(`Video synced: ${file.name} — press Play to audition with AD.`);
+    if (videoInputRef.current) videoInputRef.current.value = "";
+  };
+
+  const handleDraftReel = async () => {
+    setIsDraftingReel(true);
+    setIsError(false);
+    setStatusMessage("Drafting MIB-2026 audio descriptions for reel...");
+    try {
+      const res = await fetch("/api/draft-reel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          languageCode,
+          gaps: allScenes.map((c) => ({
+            id: c.id,
+            gapMs: c.gapMs,
+            nextDialogue: c.actorCaption,
+          })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Reel draft failed.");
+      const drafts = (data.drafts || []) as { id: string; adText: string | null }[];
+      let count = 0;
+      for (const d of drafts) {
+        if (!d.adText) continue;
+        count++;
+        rememberCue(d.id, d.adText, 0);
+        if (d.id === scene.id) setAdText(d.adText);
+      }
+      setStatusMessage(`Drafted ${count} MIB-2026 cues — click Synthesize Beat or Auto-Fit.`);
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(sanitizeErrorMessage(err, "Reel draft failed."));
+    } finally {
+      setIsDraftingReel(false);
+    }
   };
 
   const handleImportSrt = async (file: File) => {
@@ -614,6 +675,14 @@ export function StudioShell() {
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-canvas text-ink lg:overflow-hidden">
+      {showLauncher && (
+        <EntryLauncher
+          onStartDemo={() => setShowLauncher(false)}
+          onPickVideo={() => { setShowLauncher(false); videoInputRef.current?.click(); }}
+          onPickSrt={() => { setShowLauncher(false); srtInputRef.current?.click(); }}
+          onClose={() => setShowLauncher(false)}
+        />
+      )}
       <header className="h-[48px] shrink-0 bg-panel border-b border-line px-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 min-w-0">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" className="shrink-0">
@@ -738,6 +807,14 @@ export function StudioShell() {
             <span className="font-mono text-[9.5px] uppercase tracking-[0.08em] text-ink-faint px-1 mb-0.5">Import Media</span>
             <input ref={fileInputRef} type="file" accept="audio/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportClip(f); }} />
             <input ref={srtInputRef} type="file" accept=".srt,.vtt,text/plain" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportSrt(f); }} />
+            <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleLoadVideo(f); }} />
+            <button type="button" onClick={() => videoInputRef.current?.click()} className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-line-strong text-[11.5px] flex items-center gap-2 cursor-pointer">
+              <Film className="w-3.5 h-3.5 text-tally" /> {videoName ? "Swap Video Clip" : "Film Clip (.MP4)"}
+            </button>
+            <button type="button" disabled={!hasApiKey || isDraftingReel} onClick={() => void handleDraftReel()} className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-pass/50 disabled:opacity-40 text-[11.5px] flex items-center gap-2 cursor-pointer">
+              {isDraftingReel ? <Loader2 className="w-3.5 h-3.5 animate-spin text-pass" /> : <Sparkles className="w-3.5 h-3.5 text-pass" />}
+              {isDraftingReel ? "Drafting Reel..." : "Auto-Draft Reel AD"}
+            </button>
             <button type="button" onClick={() => srtInputRef.current?.click()} className="btn-detent w-full px-2.5 py-1.5 rounded-[4px] bg-raised/70 border border-line text-ink-muted hover:text-ink hover:border-line-strong text-[11.5px] flex items-center gap-2 cursor-pointer">
               <FileText className="w-3.5 h-3.5 text-ink-faint" /> Dialogue .SRT / .VTT
             </button>
@@ -787,7 +864,7 @@ export function StudioShell() {
                 </nav>
               </div>
 
-              <StageMonitor scene={scene} mode={mode} adText={adText} adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} totalMs={totalMs} gapMs={gapMs} adDurationMs={adDurationMs} isPlaying={isPlaying} />
+              <StageMonitor scene={scene} mode={mode} adText={adText} adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} totalMs={totalMs} gapMs={gapMs} adDurationMs={adDurationMs} isPlaying={isPlaying} videoUrl={videoUrl} videoName={videoName} onPickVideo={() => videoInputRef.current?.click()} />
 
               <div className="h-[44px] shrink-0 bg-panel px-4 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
