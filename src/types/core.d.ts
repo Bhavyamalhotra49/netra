@@ -125,3 +125,12 @@ declare module "@/audio/cbfcConform.mjs" {
     cutDurationMs: number
   ): { updated: T[]; affectedCount: number };
 }
+
+declare module "@/audio/ttmlExport.mjs" {
+  export function buildImscTtml(opts: {
+    cues: { startMs: number; durationMs: number; text: string; isSongLock?: boolean }[];
+    languageCode?: string;
+    fps?: 24 | 25 | 23.976;
+    title?: string;
+  }): string;
+}

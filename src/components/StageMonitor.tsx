@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { EyeOff, ShieldCheck, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { EyeOff, Film, Loader2, ShieldCheck, Sparkles, VolumeX } from "lucide-react";
 import { formatSmpte } from "@/audio/broadcastCore.mjs";
 import type { CueScene, FrameRate, ViewMode } from "@/types/studio";
 
@@ -29,7 +29,11 @@ interface StageMonitorProps {
   videoUrl?: string | null;
   videoName?: string | null;
   muteVideoElement?: boolean;
+  hasApiKey?: boolean;
+  isDescribingFrame?: boolean;
   onPickVideo?: () => void;
+  onDropVideo?: (file: File) => void;
+  onDescribeFrame?: (imageDataUrl: string) => void;
 }
 
 function formatReadableCaption(raw: string): string {
@@ -45,11 +49,13 @@ function formatReadableCaption(raw: string): string {
 
 export function StageMonitor({
   scene, mode, onChangeMode, fps, analyser, adText, adPeaks, elapsedMs, totalMs, gapMs, adDurationMs,
-  isPlaying, videoUrl, videoName, muteVideoElement = false,
+  isPlaying, videoUrl, videoName, muteVideoElement = false, hasApiKey = false, isDescribingFrame = false,
+  onPickVideo, onDropVideo, onDescribeFrame,
 }: StageMonitorProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scopeRef = useRef<HTMLCanvasElement | null>(null);
   const smoothBinsRef = useRef<Float32Array>(new Float32Array(44));
+  const [isDragOver, setIsDragOver] = useState(false);
 
   const isOverflow = adDurationMs > 0 && adDurationMs > gapMs;
   const inAdWindow = adDurationMs > 0 && elapsedMs <= adDurationMs;
@@ -74,7 +80,21 @@ export function StageMonitor({
     else if (!isPlaying && !vid.paused) vid.pause();
   }, [elapsedMs, isPlaying, videoUrl]);
 
-  // Clean, understated realtime audio visualizer inside cinema-black frame
+  const handleCaptureFrame = () => {
+    const vid = videoRef.current;
+    if (!vid || !onDescribeFrame || vid.videoWidth === 0 || vid.videoHeight === 0) return;
+    const targetW = Math.min(640, vid.videoWidth);
+    const targetH = Math.max(1, Math.round((vid.videoHeight / vid.videoWidth) * targetW));
+    const offscreen = document.createElement("canvas");
+    offscreen.width = targetW;
+    offscreen.height = targetH;
+    const ctx = offscreen.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(vid, 0, 0, targetW, targetH);
+    const dataUrl = offscreen.toDataURL("image/jpeg", 0.78);
+    onDescribeFrame(dataUrl);
+  };
+
   useEffect(() => {
     if (videoUrl || mode === "blindfold") return;
     const canvas = scopeRef.current;
@@ -104,7 +124,7 @@ export function StageMonitor({
 
       const padX = 110;
       const plotW = w - padX * 2;
-      const midY = h * 0.47;
+      const midY = h * 0.45;
       const maxHalfH = h * 0.24;
       const step = plotW / bars;
       const barW = 3;
@@ -155,7 +175,6 @@ export function StageMonitor({
   return (
     <div className="flex-1 min-h-[240px] flex flex-col items-center justify-center px-5 py-4 bg-canvas">
       <div className="w-full max-w-[820px] flex flex-col gap-2.5">
-        {/* Clean top bar above cinema frame */}
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[13px] font-semibold text-ink truncate">
@@ -168,27 +187,49 @@ export function StageMonitor({
             )}
           </div>
 
-          <div className="flex items-center bg-well rounded-full p-0.5 text-[11.5px] font-medium shrink-0">
-            {MODES.map((m) => (
+          <div className="flex items-center gap-2 shrink-0">
+            {videoUrl && onDescribeFrame && (
               <button
-                key={m.id}
                 type="button"
-                onClick={() => onChangeMode(m.id)}
-                title={`Shortcut: ${m.key}`}
-                className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
-                  mode === m.id ? "bg-panel text-ink shadow-xs" : "text-ink-muted hover:text-ink"
-                }`}
+                disabled={!hasApiKey || isDescribingFrame}
+                onClick={handleCaptureFrame}
+                className="btn-detent px-2.5 py-1 rounded-full bg-tally/12 hover:bg-tally/20 text-tally text-[11.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer"
+                title="Capture this single frame locally and draft visual Audio Description"
               >
-                {m.label}
+                {isDescribingFrame ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                {isDescribingFrame ? "Describing Frame..." : "Describe Frame"}
               </button>
-            ))}
+            )}
+
+            <div className="flex items-center bg-well rounded-full p-0.5 text-[11.5px] font-medium">
+              {MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onChangeMode(m.id)}
+                  title={`Shortcut: ${m.key}`}
+                  className={`px-2.5 py-0.5 rounded-full cursor-pointer transition-colors ${
+                    mode === m.id ? "bg-panel text-ink shadow-xs" : "text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Deep matte cinema monitor */}
         <div
+          onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOver(false);
+            const f = e.dataTransfer.files?.[0];
+            if (f && f.type.startsWith("video/") && onDropVideo) onDropVideo(f);
+          }}
           className={`relative w-full aspect-[2.35/1] bg-[#0e0e10] rounded-[10px] overflow-hidden shadow-[0_12px_32px_rgba(22,22,20,0.14)] ring-2 transition-all ${
-            isCollidingNow ? "ring-fail" : "ring-transparent"
+            isDragOver ? "ring-tally" : isCollidingNow ? "ring-fail" : "ring-transparent"
           }`}
         >
           {videoUrl ? (
@@ -215,7 +256,19 @@ export function StageMonitor({
             </div>
           )}
 
-          {/* Subtle status overlay */}
+          {/* Subtle interactive cue when paused with no video loaded */}
+          {!videoUrl && !isPlaying && mode !== "blindfold" && onPickVideo && (
+            <div className="absolute inset-x-0 bottom-[62px] flex justify-center">
+              <button
+                type="button"
+                onClick={onPickVideo}
+                className="btn-detent px-3 py-1 rounded-full bg-white/8 hover:bg-white/14 border border-white/12 text-white/70 hover:text-white text-[11.5px] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Film className="w-3 h-3" /> Drop .MP4 film clip here or press Play
+              </button>
+            </div>
+          )}
+
           <div className="absolute top-3 inset-x-4 flex items-center justify-between pointer-events-none">
             <div className="flex items-center gap-2">
               {isCollidingNow && (

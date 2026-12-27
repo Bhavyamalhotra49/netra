@@ -21,6 +21,7 @@ import {
 import { formatSmpte, parseGlossaryTerms } from "@/audio/broadcastCore.mjs";
 import { applyCbfcCutToGap } from "@/audio/cbfcConform.mjs";
 import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
+import { buildImscTtml } from "@/audio/ttmlExport.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
@@ -119,6 +120,7 @@ export function StudioShell() {
   const [isVerifyingAd, setIsVerifyingAd] = useState(false);
   const [isExportingWav, setIsExportingWav] = useState(false);
   const [isDraftingReel, setIsDraftingReel] = useState(false);
+  const [isDescribingFrame, setIsDescribingFrame] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [isError, setIsError] = useState(false);
 
@@ -531,6 +533,36 @@ export function StudioShell() {
     } finally { setIsAnalyzingClip(false); if (videoInputRef.current) videoInputRef.current.value = ""; }
   };
 
+  const handleDescribeFrame = async (imageDataUrl: string) => {
+    setIsDescribingFrame(true);
+    setIsError(false);
+    setStatusMessage("Reading video frame locally & drafting visual Audio Description...");
+    try {
+      const toneMatch = adText.trim().match(/^<(whisper|sad|fear|happy)>/i);
+      const tone = toneMatch ? toneMatch[1].toLowerCase() : "whisper";
+      const res = await fetch("/api/describe-frame", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageDataUrl,
+          languageCode: languageCode === "en-IN" ? "en-IN" : "hi-IN",
+          gapMs,
+          tone,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Frame description failed.");
+      setAdText(data.adText);
+      setSaarasCheck(null);
+      setStatusMessage(`Visual AD drafted from frame (${data.latencyMs} ms) — click Generate Audio.`);
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(sanitizeErrorMessage(err, "Could not describe frame."));
+    } finally {
+      setIsDescribingFrame(false);
+    }
+  };
+
   const handleDraftReel = async () => {
     setImportOpen(false); setIsDraftingReel(true); setIsError(false); setStatusMessage("Drafting narration scripts for reel...");
     try {
@@ -765,7 +797,7 @@ export function StudioShell() {
     setStatusMessage(`Restored ${(scene.gapMs / 1000).toFixed(2)}s gap.`);
   };
 
-  const handleExport = async (format: "srt" | "vtt" | "json" | "wav" | "reel" | "qc" | "bench") => {
+  const handleExport = async (format: "srt" | "vtt" | "ttml" | "json" | "wav" | "reel" | "qc" | "bench") => {
     setExportOpen(false);
     const base = `netra-${scene.id}-${languageCode.toLowerCase()}`;
     if (format === "qc") {
@@ -774,6 +806,21 @@ export function StudioShell() {
     }
     if (format === "bench") {
       downloadTextFile(`${base}-benchmark.json`, buildSarvamBenchmarkJson({ scene, languageCode, gapMs, fps, register, wavInfo, saarasCheck, dubRows }), "application/json");
+      return;
+    }
+    if (format === "ttml") {
+      let cursorMs = 0;
+      const items = allScenes.map((c) => {
+        const saved = editedCopyByScene[c.id];
+        const text = c.id === scene.id ? adText : (saved?.text ?? c.adText);
+        const durationMs = c.id === scene.id ? (adDurationMs || c.gapMs) : (saved?.durationMs ?? c.gapMs);
+        const startMs = c.startMs ?? cursorMs;
+        cursorMs = startMs + Math.max(durationMs, c.gapMs) + 3000;
+        return { startMs, durationMs, text, isSongLock: c.isSongLock };
+      });
+      const xml = buildImscTtml({ cues: items, languageCode, fps, title: scene.title });
+      downloadTextFile(`${base}-imsc1.ttml`, xml, "application/ttml+xml;charset=utf-8");
+      setStatusMessage(`Exported OTT IMSC1 master (${fps}p) → ${base}-imsc1.ttml`);
       return;
     }
     if (format === "reel") {
@@ -905,6 +952,9 @@ export function StudioShell() {
                     <span className="font-medium text-pass">Director Sign-Off</span><span className="font-mono text-[10.5px] text-ink-faint">PDF</span>
                   </button>
                   <div className="my-1 h-px bg-line" />
+                  <button type="button" onClick={() => void handleExport("ttml")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
+                    <span className="font-medium text-ink">OTT Master (IMSC1)</span><span className="font-mono text-[10.5px] text-ink-faint">.TTML</span>
+                  </button>
                   <button type="button" onClick={() => void handleExport("reel")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
                     <span>Full Reel ({allScenes.filter((c) => !c.isSongLock).length} cues)</span><span className="font-mono text-[10.5px] text-ink-faint">.SRT</span>
                   </button>
@@ -1022,7 +1072,11 @@ export function StudioShell() {
                 gapMs={gapMs} adDurationMs={adDurationMs} isPlaying={isPlaying}
                 videoUrl={videoUrl} videoName={videoName}
                 muteVideoElement={Boolean(videoUrl && actorStartsAtZero)}
+                hasApiKey={hasApiKey}
+                isDescribingFrame={isDescribingFrame}
                 onPickVideo={() => videoInputRef.current?.click()}
+                onDropVideo={(f) => void handleLoadVideo(f)}
+                onDescribeFrame={(dataUrl) => void handleDescribeFrame(dataUrl)}
               />
 
               {/* Clean slim transport bar */}
