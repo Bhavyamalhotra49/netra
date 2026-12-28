@@ -24,11 +24,11 @@ Naive TTS pipelines fail film mastering for two measured reasons:
 
 | Sarvam Capability | Exact API Routes | Production Role |
 | :--- | :--- | :--- |
-| **Expressive TTS** (`SARVAM_BETA_TTS_MODEL`) | `/api/synthesize`, `/api/autofit`, `/api/dub-matrix`, `/api/probe`, `/api/jitter-probe` | Renders expressive narration (`<whisper>`, `<fear>`, `<sad>`, `[SIGH]`) at `1.00×` across 11 Indian languages with 2-worker `429`-backoff batching |
-| **Sarvam 105B Chat** (`sarvam-105b-conversations`) | `/api/tighten`, `/api/autofit`, `/api/draft-reel` | 4-pass word+char budget compression, ellipsis stripping, no-regression tracking, and gap-aware batch reel drafting |
-| **Mayura Translate** (`mayura:v1`, formal & colloquial) | `/api/translate`, `/api/dub-matrix` | Translates across all 11 Indian languages while locking proper nouns (glossary protection) and preserving speech markup |
-| **Saaras v4 STT** (`saaras:v4`, word timestamps) | `/api/analyze-clip` | Detects actor silence gaps from uploaded ≤30s stems and runs round-trip word-recall QA on `<whisper>` audio |
-| **Multimodal Vision** (`SARVAM_VISION_MODEL`) | `/api/describe-frame` | Zero-video-upload visual audio description drafting from a single compressed browser frame (`hi-IN` / `en-IN`) |
+| **Bulbul** (`SARVAM_BETA_TTS_MODEL`) | `/api/synthesize`, `/api/autofit`, `/api/dub-matrix`, `/api/probe`, `/api/jitter-probe` | Renders expressive narration (`<whisper>`, `<fear>`, `<sad>`, `[SIGH]`) at `1.00×` across 11 Indian languages with 2-worker `429`-backoff batching |
+| **Sarvam 105B** (`sarvam-105b-conversations`) | `/api/tighten`, `/api/autofit`, `/api/draft-reel` | 4-pass word+char budget compression, ellipsis stripping, no-regression tracking, and gap-aware batch reel drafting |
+| **Mayura / Sarvam Translate** (`mayura:v1`, formal & colloquial) | `/api/translate`, `/api/dub-matrix` | Translates across all 11 Indian languages while locking proper nouns (glossary protection) and preserving speech markup |
+| **Saaras** (`saaras:v4`, word timestamps) | `/api/analyze-clip` | Detects actor silence gaps from uploaded ≤30s stems and runs round-trip word-recall QA on `<whisper>` audio |
+| **Token Factory** (`gemma4` / `qwen38-27b` vision via `/v2/chat/completions`) | `/api/describe-frame` | Zero-video-upload visual audio description drafting from a single compressed browser frame (`hi-IN` / `en-IN`) |
 
 | **Text Language ID** (`/text-lid`) | `/api/script-guard` | Detects language & script (`Latn` vs native Indic) pre-synthesis to stop track/script mismatches |
 | **Transliterate** (`/transliterate`) | `/api/script-guard` | Hinglish-to-Broadcast Script Firewall: converts romanized Indic drafts into native script while preserving `<whisper>`/`<fear>` tags |
@@ -59,6 +59,10 @@ CBFC / MIB-2026 Broadcast Outputs (zero-FFmpeg) ◀────┘
 ```
 
 ---
+
+## Working Indian Languages (11/11 Live Verified)
+
+Hindi (`hi-IN`), English (`en-IN`), Bengali (`bn-IN`), Tamil (`ta-IN`), Telugu (`te-IN`), Marathi (`mr-IN`), Kannada (`kn-IN`), Malayalam (`ml-IN`), Gujarati (`gu-IN`), Punjabi (`pa-IN`), and Odia (`od-IN`) — all verified end-to-end across translation and `22050 Hz` Bulbul synthesis.
 
 ## Reproducible Benchmarks (`node scripts/sarvam-bench.mjs`)
 
