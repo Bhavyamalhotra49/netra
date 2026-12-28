@@ -1,0 +1,177 @@
+{
+  "generatedAt": "2026-12-28T13:28:29.625Z",
+  "gapMs": 6000,
+  "variance": {
+    "neutralControlMs": 5120,
+    "minMs": 5920,
+    "maxMs": 9440,
+    "meanMs": 6848,
+    "stdDevMs": 1313,
+    "spreadMs": 3520,
+    "breachRate": "4/5",
+    "runs": [
+      {
+        "run": 1,
+        "durationMs": 5920,
+        "overGapMs": 0,
+        "latencyMs": 1008,
+        "requestId": "20261228_cceb21dd-955b-498b-af38-b20dfeb28db4"
+      },
+      {
+        "run": 2,
+        "durationMs": 9440,
+        "overGapMs": 3440,
+        "latencyMs": 1129,
+        "requestId": "20261228_f12cd9bd-ff97-49a9-90d0-253137b0d9a8"
+      },
+      {
+        "run": 3,
+        "durationMs": 6240,
+        "overGapMs": 240,
+        "latencyMs": 942,
+        "requestId": "20261228_43f9d903-b297-40cf-81e1-d47c304d54c5"
+      },
+      {
+        "run": 4,
+        "durationMs": 6080,
+        "overGapMs": 80,
+        "latencyMs": 980,
+        "requestId": "20261228_fca83a80-469b-4e68-84e7-6fb64569bc82"
+      },
+      {
+        "run": 5,
+        "durationMs": 6560,
+        "overGapMs": 560,
+        "latencyMs": 1044,
+        "requestId": "20261228_67bcac20-116c-468b-bd6a-c1abc9da42b2"
+      }
+    ]
+  },
+  "languages": {
+    "passing": 11,
+    "total": 11,
+    "rows": [
+      {
+        "languageCode": "hi-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 79,
+        "durationMs": 6320,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 0,
+        "latencyMs": 1445,
+        "requestId": "20261228_6f956ef8-0420-44c0-a176-3a955ea47319"
+      },
+      {
+        "languageCode": "en-IN",
+        "speaker": "simran_en_customer",
+        "ok": true,
+        "chars": 83,
+        "durationMs": 6160,
+        "sampleRate": 22050,
+        "expansionVsHiPct": -2.5,
+        "latencyMs": 2155,
+        "requestId": "20261228_039e5a54-46a6-44cb-9342-916069a15e36"
+      },
+      {
+        "languageCode": "bn-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 85,
+        "durationMs": 6480,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 2.5,
+        "latencyMs": 2797,
+        "requestId": "20261228_cde0272b-58ee-4d35-bea6-cc30efa2f0ba"
+      },
+      {
+        "languageCode": "ta-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 97,
+        "durationMs": 7600,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 20.3,
+        "latencyMs": 2932,
+        "requestId": "20261228_f48a48e3-f086-45c4-beb0-4b6c7414b941"
+      },
+      {
+        "languageCode": "te-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 85,
+        "durationMs": 8000,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 26.6,
+        "latencyMs": 2824,
+        "requestId": "20261228_76e32cfa-8021-4402-b555-a31124718d85"
+      },
+      {
+        "languageCode": "mr-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 76,
+        "durationMs": 6960,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 10.1,
+        "latencyMs": 2893,
+        "requestId": "20261228_92d69456-13a8-4cc6-9ce9-fcb7ef4e5fae"
+      },
+      {
+        "languageCode": "kn-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 92,
+        "durationMs": 7280,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 15.2,
+        "latencyMs": 3037,
+        "requestId": "20261228_45f58f19-9cf9-467e-863d-5b55c4accafc"
+      },
+      {
+        "languageCode": "ml-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 96,
+        "durationMs": 7280,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 15.2,
+        "latencyMs": 2890,
+        "requestId": "20261228_27b408ed-a872-4013-a6e2-c436160d6b14"
+      },
+      {
+        "languageCode": "gu-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 86,
+        "durationMs": 8160,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 29.1,
+        "latencyMs": 2833,
+        "requestId": "20261228_4e6e5157-3a40-4db1-8cf5-565e8a9dcadd"
+      },
+      {
+        "languageCode": "pa-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 90,
+        "durationMs": 7280,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 15.2,
+        "latencyMs": 2827,
+        "requestId": "20261228_1a924ae3-6334-42a1-8aa1-4e323c44f81e"
+      },
+      {
+        "languageCode": "od-IN",
+        "speaker": "ratan_hi_latenight_warm",
+        "ok": true,
+        "chars": 77,
+        "durationMs": 7040,
+        "sampleRate": 22050,
+        "expansionVsHiPct": 11.4,
+        "latencyMs": 2778,
+        "requestId": "20261228_632e9052-0e47-4560-b795-2fa16f716420"
+      }
+    ]
+  }
+}

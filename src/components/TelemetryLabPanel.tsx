@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, Download, Loader2, ShieldCheck } from "lucide-react";
 import type { DiagnosticProbeRow, DubMatrixRow } from "@/types/studio";
+import { JitterLabCard } from "./JitterLabCard";
 
 interface TelemetryLabPanelProps {
   dubRows: DubMatrixRow[];
@@ -15,17 +16,24 @@ interface TelemetryLabPanelProps {
 }
 
 const VERIFIED_BASELINE_DUBS = [
-  { languageCode: "mr-IN", label: "Marathi", durationMs: 3360, expansionPct: 0.0, fits: true },
-  { languageCode: "te-IN", label: "Telugu", durationMs: 3600, expansionPct: 7.1, fits: true },
-  { languageCode: "bn-IN", label: "Bengali", durationMs: 4080, expansionPct: 21.4, fits: false },
-  { languageCode: "ta-IN", label: "Tamil", durationMs: 4400, expansionPct: 31.0, fits: false },
+  { languageCode: "en-IN", label: "English", durationMs: 6160, expansionPct: -2.5, fits: false },
+  { languageCode: "hi-IN", label: "Hindi", durationMs: 6320, expansionPct: 0.0, fits: false },
+  { languageCode: "bn-IN", label: "Bengali", durationMs: 6480, expansionPct: 2.5, fits: false },
+  { languageCode: "mr-IN", label: "Marathi", durationMs: 6960, expansionPct: 10.1, fits: false },
+  { languageCode: "od-IN", label: "Odia", durationMs: 7040, expansionPct: 11.4, fits: false },
+  { languageCode: "kn-IN", label: "Kannada", durationMs: 7280, expansionPct: 15.2, fits: false },
+  { languageCode: "ml-IN", label: "Malayalam", durationMs: 7280, expansionPct: 15.2, fits: false },
+  { languageCode: "pa-IN", label: "Punjabi", durationMs: 7280, expansionPct: 15.2, fits: false },
+  { languageCode: "ta-IN", label: "Tamil", durationMs: 7600, expansionPct: 20.3, fits: false },
+  { languageCode: "te-IN", label: "Telugu", durationMs: 8000, expansionPct: 26.6, fits: false },
+  { languageCode: "gu-IN", label: "Gujarati", durationMs: 8160, expansionPct: 29.1, fits: false },
 ];
 
 export function TelemetryLabPanel({
   dubRows, gapMs, hasApiKey, probes, isProbing, onRunProbe, onExportReport,
 }: TelemetryLabPanelProps) {
   const [runtimeMins, setRuntimeMins] = useState(145);
-  const [languages, setLanguages] = useState(6);
+  const [languages, setLanguages] = useState(11);
 
   const totalCues = runtimeMins * 6;
   const ttsCalls = totalCues * languages;
@@ -50,6 +58,7 @@ export function TelemetryLabPanel({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-canvas overflow-y-auto">
+      <JitterLabCard hasApiKey={hasApiKey} gapMs={gapMs} />
       <div className="px-6 py-4 bg-panel border-b border-line flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-[15px] font-semibold text-ink">Model Diagnostics &amp; Film Economics</h1>

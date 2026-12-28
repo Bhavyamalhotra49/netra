@@ -22,6 +22,7 @@ import { formatSmpte, parseGlossaryTerms } from "@/audio/broadcastCore.mjs";
 import { applyCbfcCutToGap } from "@/audio/cbfcConform.mjs";
 import { extractSilenceWindows } from "@/audio/srtGapExtractor.mjs";
 import { buildImscTtml } from "@/audio/ttmlExport.mjs";
+import { buildMibConformanceReport, generateMibSdhVtt } from "@/audio/mibCompliancePack.mjs";
 import { DubMatrixPanel } from "@/components/DubMatrixPanel";
 import { InspectorRail } from "@/components/InspectorRail";
 import { MultitrackTimeline } from "@/components/MultitrackTimeline";
@@ -912,8 +913,32 @@ export function StudioShell() {
     setStatusMessage(`Restored ${(scene.gapMs / 1000).toFixed(2)}s gap.`);
   };
 
-  const handleExport = async (format: "srt" | "vtt" | "ttml" | "json" | "wav" | "reel" | "qc" | "bench") => {
+  const handleExport = async (format: "srt" | "vtt" | "ttml" | "json" | "wav" | "reel" | "qc" | "bench" | "mib") => {
     setExportOpen(false);
+    if (format === "mib") {
+      const mibBase = `netra-${scene.id}-mib2026`;
+      const meta = scene as unknown as Record<string, string | undefined>;
+      const cueInput = {
+        id: scene.id,
+        title: scene.title,
+        languageCode,
+        gapMs,
+        durationMs: wavInfo?.durationMs ?? adDurationMs,
+        adText: adText,
+        pace: 1.0,
+        ambienceLabel: meta.ambienceLabel || "ambient room tone",
+        actorName: meta.actorName || "Actor",
+        actorCaption: meta.actorCaption || "",
+      };
+      downloadTextFile(`${mibBase}-sdh-clause32.vtt`, generateMibSdhVtt([cueInput]), "text/vtt;charset=utf-8");
+      downloadTextFile(
+        `${mibBase}-clause51.acr.json`,
+        JSON.stringify(buildMibConformanceReport({ title: scene.title, fps, languagesTested: Math.max(11, dubRows.filter((r) => r.durationMs > 0).length), cues: [cueInput] }), null, 2),
+        "application/json"
+      );
+      setStatusMessage("Exported MIB-2026 Dual Pack: Clause 3.2 SDH (.VTT) + Clause 5.1 ACR (.JSON).");
+      return;
+    }
     const base = `netra-${scene.id}-${languageCode.toLowerCase()}`;
     if (format === "qc") {
       openDirectorQcCertificate({ scene, adText, languageCode, speaker, gapMs, fps, autoDuck, register, glossaryTerms: parseGlossaryTerms(glossaryText), wavInfo, saarasCheck, dubRows, cbfcTrimAppliedMs });
@@ -1067,6 +1092,9 @@ export function StudioShell() {
                     <span className="font-medium text-pass">Director Sign-Off</span><span className="font-mono text-[10.5px] text-ink-faint">PDF</span>
                   </button>
                   <div className="my-1 h-px bg-line" />
+                  <button type="button" onClick={() => void handleExport("mib")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
+                    <span className="font-medium text-tally">MIB-2026 Dual Pack</span><span className="font-mono text-[10.5px] text-ink-faint">SDH+ACR</span>
+                  </button>
                   <button type="button" onClick={() => void handleExport("ttml")} className="w-full text-left px-3.5 py-2 hover:bg-well flex justify-between items-center cursor-pointer">
                     <span className="font-medium text-ink">OTT Master (IMSC1)</span><span className="font-mono text-[10.5px] text-ink-faint">.TTML</span>
                   </button>

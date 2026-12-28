@@ -1,5 +1,6 @@
 import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 import { NextRequest, NextResponse } from "next/server";
+import { assessDurationAnomaly, classifyJitterRisk, getProsodyOverheadMs } from "../../../audio/spikeGuard.mjs";
 import { evaluateWindowFit, inspectWavBuffer } from "../../../audio/wavClock.mjs";
 import { lintExpressiveBeat } from "../../../compiler/preflightLinter.mjs";
 import { synthesizeExpressiveBeat } from "../../../sarvam/ttsClient.mjs";
@@ -18,7 +19,7 @@ export const maxDuration = 60;
 const MAX_PASSES = 4;
 const TIME_BUDGET_MS = 42_000;
 const HEADROOM_BY_PASS = [0.84, 0.72, 0.6, 0.5];
-const HEAVY_PROSODY_TAG_RE = /^<(whisper|fear|sad|cry|slow)>$/i;
+const MAX_SPIKE_RETRIES = 2;
 
 function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
@@ -120,7 +121,7 @@ async function rewriteLine(opts: {
 export async function POST(request: NextRequest) {
   const apiKey = process.env.SARVAM_API_KEY;
   if (!apiKey) {
-    return NextResponse.json({ error: "SARVAM_API_KEY is not configured." }, { status: 503 });
+    return NextResponse.json({ error: "API key is not configured." }, { status: 503 });
   }
   let body: { text?: unknown; speaker?: unknown; languageCode?: unknown; gapMs?: unknown; currentDurationMs?: unknown };
   try {
@@ -139,13 +140,18 @@ export async function POST(request: NextRequest) {
   const gapMs = Math.min(30000, Math.max(1500, Number(body.gapMs) || 6000));
   const initialDurationMs = Math.max(0, Number(body.currentDurationMs) || 0);
   const chatModel = process.env.SARVAM_CHAT_MODEL || "sarvam-105b-conversations";
-  const prosodyOverheadMs = HEAVY_PROSODY_TAG_RE.test(originalParts.openTag) ? 550 : 150;
+  const prosodyOverheadMs = getProsodyOverheadMs(originalParts.openTag);
 
   const startedAt = Date.now();
   const passes: AutoFitPass[] = [];
   let currentInner = originalParts.inner;
   let currentMeasuredMs = initialDurationMs;
   let bestInner = originalParts.inner;
+  let spikeRetriesTriggered = 0;
+  let savedWithoutRewrite = false;
+  let maxSavedMs = 0;
+  const anomalies: { stage: string; originalMs: number; retryMs: number; effectiveCps: number }[] = [];
+
   let best: {
     text: string;
     audioBuffer: Buffer;
@@ -156,6 +162,91 @@ export async function POST(request: NextRequest) {
   } | null = null;
 
   try {
+    // Stage 0: Catch stochastic tail spikes (e.g. 9440ms outlier) before slashing copy
+    if (initialDurationMs > gapMs) {
+      const initialAnomaly = assessDurationAnomaly({
+        charCount: originalParts.inner.length,
+        openTag: originalParts.openTag,
+        durationMs: initialDurationMs,
+        gapMs,
+      });
+      if (initialAnomaly.isTailSpike) {
+        const wrappedOrig = rewrapOuterTag(originalParts, originalParts.inner);
+        const origLint = lintExpressiveBeat(wrappedOrig);
+        const safeOrig = origLint.valid ? origLint.sanitized : wrappedOrig;
+        const retrySynth = await synthesizeExpressiveBeat({
+          apiKey,
+          text: safeOrig,
+          languageCode,
+          speaker,
+          pace: 1.0,
+        });
+        spikeRetriesTriggered++;
+        const retryWav = inspectWavBuffer(retrySynth.audioBuffer);
+        const retryFit = evaluateWindowFit(retryWav.durationMs, gapMs);
+        const savedMs = Math.max(0, initialDurationMs - retryWav.durationMs);
+        if (savedMs > maxSavedMs) maxSavedMs = savedMs;
+        anomalies.push({
+          stage: "initial-guard",
+          originalMs: initialDurationMs,
+          retryMs: retryWav.durationMs,
+          effectiveCps: initialAnomaly.effectiveCps,
+        });
+
+        if (retryWav.durationMs < initialDurationMs) {
+          currentMeasuredMs = retryWav.durationMs;
+          best = {
+            text: safeOrig,
+            audioBuffer: retrySynth.audioBuffer,
+            wav: retryWav,
+            fit: retryFit,
+            requestId: retrySynth.requestId ?? null,
+            warnings: Array.isArray(retrySynth.warnings) ? retrySynth.warnings : [],
+          };
+          passes.push({
+            pass: 1,
+            text: safeOrig,
+            chars: originalParts.inner.length,
+            targetChars: originalParts.inner.length,
+            durationMs: retryWav.durationMs,
+            deltaMs: retryFit.marginMs,
+            fits: retryFit.fits,
+            llmLatencyMs: 0,
+            ttsLatencyMs: retrySynth.latencyMs,
+            requestId: retrySynth.requestId ?? null,
+          });
+          if (retryFit.fits) {
+            savedWithoutRewrite = true;
+            const totalLatencyMs = Date.now() - startedAt;
+            return NextResponse.json({
+              finalText: best.text,
+              audioBase64: best.audioBuffer.toString("base64"),
+              bytes: best.audioBuffer.length,
+              wav: best.wav,
+              fit: best.fit,
+              latencyMs: totalLatencyMs,
+              requestId: best.requestId,
+              warnings: best.warnings,
+              spikeGuard: {
+                retriesTriggered: spikeRetriesTriggered,
+                savedWithoutRewrite,
+                maxSavedMs,
+                anomalies,
+                jitterRisk: classifyJitterRisk(best.wav.durationMs, gapMs),
+              },
+              trace: {
+                beforeMs: initialDurationMs,
+                afterMs: best.wav.durationMs,
+                converged: true,
+                passes,
+                totalLatencyMs,
+              },
+            });
+          }
+        }
+      }
+    }
+
     for (let pass = 1; pass <= MAX_PASSES; pass++) {
       if (pass > 1 && Date.now() - startedAt > TIME_BUDGET_MS) break;
 
@@ -197,7 +288,7 @@ export async function POST(request: NextRequest) {
         const wrapped = rewrapOuterTag(originalParts, cleanedInner);
         const lint = lintExpressiveBeat(wrapped);
         const safeText = lint.valid ? lint.sanitized : wrapped;
-        const synth = await synthesizeExpressiveBeat({
+        let synth = await synthesizeExpressiveBeat({
           apiKey,
           text: safeText,
           languageCode,
@@ -205,10 +296,49 @@ export async function POST(request: NextRequest) {
           pace: 1.0,
         });
 
-        const wav = inspectWavBuffer(synth.audioBuffer);
-        const fit = evaluateWindowFit(wav.durationMs, gapMs);
+        let wav = inspectWavBuffer(synth.audioBuffer);
+        let fit = evaluateWindowFit(wav.durationMs, gapMs);
+
+        if (
+          !fit.fits &&
+          spikeRetriesTriggered < MAX_SPIKE_RETRIES &&
+          Date.now() - startedAt < TIME_BUDGET_MS - 8_000
+        ) {
+          const anomaly = assessDurationAnomaly({
+            charCount: cleanedInner.length,
+            openTag: originalParts.openTag,
+            durationMs: wav.durationMs,
+            gapMs,
+          });
+          if (anomaly.isTailSpike) {
+            const retrySynth = await synthesizeExpressiveBeat({
+              apiKey,
+              text: safeText,
+              languageCode,
+              speaker,
+              pace: 1.0,
+            });
+            spikeRetriesTriggered++;
+            const retryWav = inspectWavBuffer(retrySynth.audioBuffer);
+            const retryFit = evaluateWindowFit(retryWav.durationMs, gapMs);
+            anomalies.push({
+              stage: `pass-${pass}`,
+              originalMs: wav.durationMs,
+              retryMs: retryWav.durationMs,
+              effectiveCps: anomaly.effectiveCps,
+            });
+            if (retryWav.durationMs < wav.durationMs) {
+              const savedMs = wav.durationMs - retryWav.durationMs;
+              if (savedMs > maxSavedMs) maxSavedMs = savedMs;
+              synth = retrySynth;
+              wav = retryWav;
+              fit = retryFit;
+            }
+          }
+        }
+
         passes.push({
-          pass,
+          pass: passes.length + 1,
           text: safeText,
           chars: cleanedInner.length,
           targetChars,
@@ -251,6 +381,13 @@ export async function POST(request: NextRequest) {
       latencyMs: totalLatencyMs,
       requestId: best.requestId,
       warnings: best.warnings,
+      spikeGuard: {
+        retriesTriggered: spikeRetriesTriggered,
+        savedWithoutRewrite,
+        maxSavedMs,
+        anomalies,
+        jitterRisk: classifyJitterRisk(best.wav.durationMs, gapMs),
+      },
       trace: {
         beforeMs: initialDurationMs,
         afterMs: best.wav.durationMs,

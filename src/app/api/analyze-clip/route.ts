@@ -1,18 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findSilenceGaps, scoreTranscriptRecall } from "../../../audio/gapFinder.mjs";
+import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const MAX_BYTES = 4 * 1024 * 1024; // stay inside Vercel serverless body ceiling
+const MAX_BYTES = 4 * 1024 * 1024;
 
 export async function POST(request: NextRequest) {
   const apiKey = process.env.SARVAM_API_KEY;
   if (!apiKey) {
-    return NextResponse.json(
-      { error: "SARVAM_API_KEY is not configured on this server." },
-      { status: 503 }
-    );
+    return NextResponse.json({ error: "API key is not configured on this server." }, { status: 503 });
   }
 
   let incoming: FormData;
@@ -27,10 +25,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Attach a non-empty audio file." }, { status: 400 });
   }
   if (file.size > MAX_BYTES) {
-    return NextResponse.json(
-      { error: "Audio clip must be under 4 MB (max 30s WAV/MP3)." },
-      { status: 413 }
-    );
+    return NextResponse.json({ error: "Audio clip must be under 4 MB (max 30s WAV/MP3)." }, { status: 413 });
   }
 
   const languageCode = incoming.get("languageCode");
@@ -67,10 +62,7 @@ export async function POST(request: NextRequest) {
     try {
       parsed = JSON.parse(raw) as Record<string, unknown>;
     } catch {
-      return NextResponse.json(
-        { error: `Saaras returned HTTP ${res.status} (non-JSON).` },
-        { status: 502 }
-      );
+      return NextResponse.json({ error: `Speech analysis returned HTTP ${res.status} (non-JSON).` }, { status: 502 });
     }
 
     if (!res.ok) {
@@ -81,7 +73,7 @@ export async function POST(request: NextRequest) {
             ? parsed.message
             : raw.slice(0, 180);
       return NextResponse.json(
-        { error: `Saaras HTTP ${res.status}: ${detail}` },
+        { error: sanitizeErrorMessage(`Speech analysis HTTP ${res.status}: ${detail}`, "Speech analysis failed.") },
         { status: 502 }
       );
     }
@@ -112,7 +104,11 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
     return NextResponse.json(
-      { error: isAbort ? "Saaras timed out after 45s." : err instanceof Error ? err.message : "Saaras failed." },
+      {
+        error: isAbort
+          ? "Speech analysis timed out after 45s."
+          : sanitizeErrorMessage(err, "Speech analysis failed."),
+      },
       { status: 502 }
     );
   } finally {

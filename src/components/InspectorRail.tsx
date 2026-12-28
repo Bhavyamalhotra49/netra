@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Loader2, Sparkles, X } from "lucide-react";
 import { INDIC_LANGUAGES, type IndicLangCode } from "@/lib/sarvam/markup";
 import { VERIFIED_SPEAKERS } from "@/lib/speakers";
+import { ScriptFirewallBar } from "./ScriptFirewallBar";
 import type { ClientLintState, FrameRate, SaarasCheck, SynthesisTelemetry, WavHeaderInfo } from "@/types/studio";
 
 interface ComplianceItem {
@@ -126,6 +127,7 @@ export function InspectorRail({
             className="w-full resize-y bg-raised text-ink border border-line focus:border-ink focus:outline-none rounded-[8px] px-3.5 py-2.5 text-[14px] leading-relaxed transition-colors"
             style={{ fontFamily: "var(--font-indic)" }}
           />
+          <ScriptFirewallBar adText={adText} languageCode={languageCode} onApplyText={onChangeText} />
 
           <div className="flex items-center justify-between gap-2">
             <div className="flex gap-1.5">
