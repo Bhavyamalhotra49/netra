@@ -43,7 +43,7 @@
   <!-- Bottom stat pills -->
   <g font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" font-size="12">
     <rect x="52" y="250" width="138" height="32" rx="8" fill="#131926" stroke="#263145"/>
-    <text x="121" y="270" text-anchor="middle" fill="#E2E8F0">7 Sarvam APIs</text>
+    <text x="121" y="270" text-anchor="middle" fill="#E2E8F0">6 Sarvam Products</text>
 
     <rect x="200" y="250" width="142" height="32" rx="8" fill="#131926" stroke="#263145"/>
     <text x="271" y="270" text-anchor="middle" fill="#34D399">11/11 Languages</text>

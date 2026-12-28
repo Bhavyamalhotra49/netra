@@ -5,7 +5,7 @@
 <br /><br />
 
 [![Live Studio](https://img.shields.io/badge/Live_Studio-netra--cyan.vercel.app-10B981?style=for-the-badge&logo=vercel&logoColor=white)](https://netra-cyan.vercel.app/)
-[![Sarvam APIs](https://img.shields.io/badge/Sarvam_AI-7_Capabilities_·_13_Routes-F59E0B?style=for-the-badge)](#how-netra-uses-sarvam-ai)
+[![Sarvam APIs](https://img.shields.io/badge/Sarvam_AI-6_Products_·_8_APIs_·_14_Routes-F59E0B?style=for-the-badge)](#how-netra-uses-sarvam-ai)
 [![Indic Languages](https://img.shields.io/badge/Indian_Languages-11%2F11_Verified_Live-38BDF8?style=for-the-badge)](#empirical-benchmarks)
 [![Zero FFmpeg](https://img.shields.io/badge/Audio_Engine-Zero--FFmpeg_RIFF%2FWAV-6366F1?style=for-the-badge)](#architecture)
 [![License: MIT](https://img.shields.io/badge/License-MIT-334155?style=for-the-badge)](LICENSE)
@@ -67,8 +67,9 @@ flowchart LR
         E["Script Editor + Glossary Lock<br/>+ Preflight Linter"]
     end
 
-    subgraph Sarvam["Sarvam AI Orchestration (7 Capabilities · 13 API Routes)"]
+    subgraph Sarvam["Sarvam AI Orchestration (6 Products · 8 APIs · 14 Routes)"]
         VIS["Token Factory Vision<br/>/api/describe-frame"]
+        PRISM["Sarvam Prism (0-out tokens)<br/>/api/prism-gate"]
         STT["Saaras v4 STT<br/>/api/analyze-clip"]
         FW["Text LID + Transliterate<br/>/api/script-guard"]
         TR["Mayura Translate (11 Langs)<br/>/api/translate · /api/dub-matrix"]
@@ -83,7 +84,7 @@ flowchart LR
 
     V --> F --> VIS --> E
     V --> A --> STT --> E
-    E --> FW --> TR --> LOOP --> WAV --> SG
+    E --> FW --> PRISM --> TR --> LOOP --> WAV --> SG
     SG -- "Tail spike" --> LOOP
     SG -- "Fits gap @ 1.00x" --> OUT
 ```
@@ -99,6 +100,7 @@ flowchart LR
 | **Mayura / Sarvam Translate** (`mayura:v1`) | `/api/translate`, `/api/dub-matrix`, `/api/script-guard` | 11-language translation with proper-noun glossary lock, plus **Text Language ID** (`/text-lid`) & **Transliterate** (`/transliterate`) Script Firewall |
 | **Saaras** (`saaras:v4`, word timestamps) | `/api/analyze-clip` | Detects actor silence gaps from uploaded `<=30s` audio stems and scores round-trip word recall on `<whisper>` audio |
 | **Token Factory** (`gemma4` / `qwen38-27b`) | `/api/describe-frame` | Zero-video-upload visual audio description drafting from a single compressed browser frame via `/v2/chat/completions` |
+| **Sarvam Prism** (`sarvam-prism` via `/v2/systemone`) | `/api/prism-gate` | Calibrated `0-output-token` MIB-2026 objectivity (`noul`), prosody-tag (`choice`), and broadcast-readiness (`score`) approval gate (`AUTO-APPROVE DCP` vs human director escalation) |
 
 **Working Indian Languages (11/11 Live Verified):** Hindi (`hi-IN`), English (`en-IN`), Bengali (`bn-IN`), Tamil (`ta-IN`), Telugu (`te-IN`), Marathi (`mr-IN`), Kannada (`kn-IN`), Malayalam (`ml-IN`), Gujarati (`gu-IN`), Punjabi (`pa-IN`), and Odia (`od-IN`).
 
