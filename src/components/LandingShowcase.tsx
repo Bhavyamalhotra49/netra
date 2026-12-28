@@ -14,10 +14,10 @@ const ORIGINAL_SCRIPT =
   "<whisper>वाराणसी स्टेशन पर आधी रात है... एक परछाईं प्लेटफॉर्म पर धीरे-धीरे आगे बढ़ती है।</whisper>";
 
 const SCRIPT_SPREAD = [
-  { lang: "Marathi", code: "mr-IN", ms: 3360, note: "Baseline", fits: true },
-  { lang: "Telugu", code: "te-IN", ms: 3600, note: "+7.1%", fits: true },
-  { lang: "Bengali", code: "bn-IN", ms: 4080, note: "+21.4% · collides", fits: false },
-  { lang: "Tamil", code: "ta-IN", ms: 4400, note: "+31.0% · collides", fits: false },
+  { lang: "English", code: "en-IN", ms: 6160, note: "83 chars · -2.5%", fits: false },
+  { lang: "Bengali", code: "bn-IN", ms: 6480, note: "85 chars · +2.5%", fits: false },
+  { lang: "Telugu", code: "te-IN", ms: 8000, note: "85 chars · +1.52s vs bn", fits: false },
+  { lang: "Gujarati", code: "gu-IN", ms: 8160, note: "86 chars · +29.1%", fits: false },
 ];
 
 async function fetchDemoWav(candidates: string[]): Promise<ArrayBuffer | null> {

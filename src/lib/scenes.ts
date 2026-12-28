@@ -13,7 +13,7 @@ export const SCENE_CUES: CueScene[] = [
     adText: "<whisper>वाराणसी स्टेशन पर आधी रात है... एक परछाई प्लेटफ़ॉर्म पर धीरे-धीरे आगे बढ़ती है।</whisper>",
     tightAdText: "<whisper>वाराणसी... आधी रात को एक परछाई बढ़ती है।</whisper>",
     actorName: "Ritu",
-    actorCaption: "कौन है वहाँ? दरवाज़ा किसने खोला?",
+    actorCaption: "कौन है वहाँ? सामने आओ!",
     ambienceLabel: "distant station hum",
     hasLocalAudio: true,
   },

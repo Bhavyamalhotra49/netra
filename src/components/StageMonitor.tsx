@@ -243,6 +243,7 @@ export function StageMonitor({
             <video
               ref={videoRef}
               src={activeVideoUrl}
+              muted
               onError={() => setVideoFailed(true)}
               playsInline
               preload="auto"
