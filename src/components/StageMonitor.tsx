@@ -56,6 +56,12 @@ export function StageMonitor({
   const scopeRef = useRef<HTMLCanvasElement | null>(null);
   const smoothBinsRef = useRef<Float32Array>(new Float32Array(44));
   const [isDragOver, setIsDragOver] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const activeVideoUrl = videoUrl && !videoFailed ? videoUrl : null;
+
+  useEffect(() => {
+    setVideoFailed(false);
+  }, [videoUrl]);
 
   const isOverflow = adDurationMs > 0 && adDurationMs > gapMs;
   const inAdWindow = adDurationMs > 0 && elapsedMs <= adDurationMs;
@@ -64,21 +70,22 @@ export function StageMonitor({
 
   useEffect(() => {
     const vid = videoRef.current;
-    if (!vid || !videoUrl) return;
+    if (!vid || !activeVideoUrl) return;
     vid.muted = muteVideoElement || mode === "sdh";
     vid.volume = mode === "theater" ? 0.52 : 0.85;
-  }, [mode, muteVideoElement, videoUrl]);
+  }, [activeVideoUrl, mode, muteVideoElement]);
 
   useEffect(() => {
     const vid = videoRef.current;
-    if (!vid || !videoUrl) return;
-    const targetSec = elapsedMs / 1000;
+    if (!vid || !activeVideoUrl) return;
+    const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 10;
+    const targetSec = Math.min(Math.max(0, dur - 0.05), elapsedMs / 1000);
     if (Math.abs(vid.currentTime - targetSec) > 0.22) {
       try { vid.currentTime = targetSec; } catch { /* loading */ }
     }
-    if (isPlaying && vid.paused) void vid.play().catch(() => {});
-    else if (!isPlaying && !vid.paused) vid.pause();
-  }, [elapsedMs, isPlaying, videoUrl]);
+    if (isPlaying && vid.paused && elapsedMs / 1000 < dur - 0.08) void vid.play().catch(() => {});
+    else if ((!isPlaying || elapsedMs / 1000 >= dur - 0.08) && !vid.paused) vid.pause();
+  }, [activeVideoUrl, elapsedMs, isPlaying]);
 
   const handleCaptureFrame = () => {
     const vid = videoRef.current;
@@ -96,7 +103,7 @@ export function StageMonitor({
   };
 
   useEffect(() => {
-    if (videoUrl || mode === "blindfold") return;
+    if (activeVideoUrl || mode === "blindfold") return;
     const canvas = scopeRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -165,7 +172,7 @@ export function StageMonitor({
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [adPeaks, analyser, isCollidingNow, isPlaying, mode, videoUrl]);
+  }, [activeVideoUrl, adPeaks, analyser, isCollidingNow, isPlaying, mode]);
 
   const caption =
     inActorWindow && !inAdWindow
@@ -180,7 +187,7 @@ export function StageMonitor({
             <span className="text-[13px] font-semibold text-ink truncate">
               {videoName ? videoName : scene.title}
             </span>
-            {videoUrl && (
+            {videoName && activeVideoUrl && (
               <span className="inline-flex items-center gap-1 text-[11px] text-pass font-medium shrink-0">
                 <ShieldCheck className="w-3.5 h-3.5" /> Local only
               </span>
@@ -188,7 +195,7 @@ export function StageMonitor({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {videoUrl && onDescribeFrame && (
+            {activeVideoUrl && onDescribeFrame && (
               <button
                 type="button"
                 disabled={!hasApiKey || isDescribingFrame}
@@ -232,10 +239,11 @@ export function StageMonitor({
             isDragOver ? "ring-tally" : isCollidingNow ? "ring-fail" : "ring-transparent"
           }`}
         >
-          {videoUrl ? (
+          {activeVideoUrl ? (
             <video
               ref={videoRef}
-              src={videoUrl}
+              src={activeVideoUrl}
+              onError={() => setVideoFailed(true)}
               playsInline
               preload="auto"
               className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
@@ -257,7 +265,7 @@ export function StageMonitor({
           )}
 
           {/* Subtle interactive cue when paused with no video loaded */}
-          {!videoUrl && !isPlaying && mode !== "blindfold" && onPickVideo && (
+          {!activeVideoUrl && !isPlaying && mode !== "blindfold" && onPickVideo && (
             <div className="absolute inset-x-0 bottom-[62px] flex justify-center">
               <button
                 type="button"

@@ -110,6 +110,11 @@ export function StudioShell() {
   const [cbfcTrimAppliedMs, setCbfcTrimAppliedMs] = useState(0);
 
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const bundledVideoUrl =
+    activeSceneId === "varanasi-station" || activeSceneId === "reel-01-varanasi"
+      ? "/demo/varanasi-station.mp4"
+      : null;
+  const effectiveVideoUrl = videoUrl ?? bundledVideoUrl;
   const [videoName, setVideoName] = useState<string | null>(null);
 
   const [hasApiKey, setHasApiKey] = useState(false);
@@ -1070,8 +1075,8 @@ export function StudioShell() {
                 scene={scene} mode={mode} onChangeMode={setMode} fps={fps} analyser={analyserNode}
                 adText={adText} adPeaks={adPeaks} actorPeaks={actorPeaks} elapsedMs={elapsedMs} totalMs={totalMs}
                 gapMs={gapMs} adDurationMs={adDurationMs} isPlaying={isPlaying}
-                videoUrl={videoUrl} videoName={videoName}
-                muteVideoElement={Boolean(videoUrl && actorStartsAtZero)}
+                videoUrl={effectiveVideoUrl} videoName={videoName}
+                muteVideoElement={Boolean((!videoUrl && bundledVideoUrl) || (videoUrl && actorStartsAtZero))}
                 hasApiKey={hasApiKey}
                 isDescribingFrame={isDescribingFrame}
                 onPickVideo={() => videoInputRef.current?.click()}
