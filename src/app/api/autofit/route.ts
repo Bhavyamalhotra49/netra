@@ -15,17 +15,39 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+const MAX_PASSES = 4;
+const TIME_BUDGET_MS = 42_000;
+const HEADROOM_BY_PASS = [0.84, 0.72, 0.6, 0.5];
+const HEAVY_PROSODY_TAG_RE = /^<(whisper|fear|sad|cry|slow)>$/i;
+
+function countWords(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function stripPauses(text: string): string {
+  return text
+    .replace(/\s*(?:\.\.\.|…)\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 async function rewriteLine(opts: {
   apiKey: string;
   model: string;
   languageCode: string;
   innerText: string;
   targetChars: number;
-  strictAttempt: boolean;
+  targetWords: number;
+  gapMs: number;
+  currentMeasuredMs: number;
+  pass: number;
 }): Promise<{ text: string; latencyMs: number }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 25_000);
+  const timer = setTimeout(() => controller.abort(), 18_000);
   const startedAt = Date.now();
+  const currentWords = countWords(opts.innerText);
+  const overMs = opts.currentMeasuredMs > opts.gapMs ? opts.currentMeasuredMs - opts.gapMs : 0;
+
   try {
     const res = await fetch("https://api.sarvam.ai/v1/chat/completions", {
       method: "POST",
@@ -35,21 +57,30 @@ async function rewriteLine(opts: {
       },
       body: JSON.stringify({
         model: opts.model,
-        temperature: opts.strictAttempt ? 0.15 : 0.25,
-        max_tokens: 160,
+        temperature: opts.pass >= 3 ? 0.05 : opts.pass === 2 ? 0.12 : 0.2,
+        max_tokens: 120,
         messages: [
           {
             role: "system",
             content:
-              "Tighten film audio description so it fits inside a short dialogue silence gap at 1.0x speed. " +
-              "Keep exact same language and script. Preserve core visual beat and tone; remove filler. " +
-              "Output only the single spoken sentence with no quotes, XML tags, markdown, or notes.",
+              "Shorten film audio description to fit a strict dialogue silence gap at 1.0x speed. " +
+              "Keep the exact same language and script. Keep only the core visual action and mood—cut adjectives, filler, and secondary clauses. " +
+              "Never use ellipses (...), dashes, or extra commas that add pauses. " +
+              "Output only the single short spoken line with no quotes, tags, markdown, or explanation.",
           },
           {
             role: "user",
             content:
-              `Language: ${opts.languageCode}\nStrict max length: ${opts.targetChars} chars (current: ${opts.innerText.length})\n` +
-              (opts.strictAttempt ? "Previous attempt still ran over time. Be noticeably shorter.\n" : "") +
+              `Language: ${opts.languageCode}\n` +
+              `Silence gap: ${(opts.gapMs / 1000).toFixed(2)}s\n` +
+              `Strict budget: AT MOST ${opts.targetWords} words AND ${opts.targetChars} chars ` +
+              `(current: ${currentWords} words, ${opts.innerText.length} chars)\n` +
+              (opts.pass > 1 && overMs > 0
+                ? `Previous attempt took ${(opts.currentMeasuredMs / 1000).toFixed(2)}s (+${(overMs / 1000).toFixed(2)}s over). Cut ruthlessly—do NOT repeat the full sentence.\n`
+                : "") +
+              (opts.pass >= 3
+                ? "Compress to one ultra-short headline phrase (4-6 words if needed) with zero filler words.\n"
+                : "") +
               `Line: ${opts.innerText}`,
           },
         ],
@@ -108,11 +139,13 @@ export async function POST(request: NextRequest) {
   const gapMs = Math.min(30000, Math.max(1500, Number(body.gapMs) || 6000));
   const initialDurationMs = Math.max(0, Number(body.currentDurationMs) || 0);
   const chatModel = process.env.SARVAM_CHAT_MODEL || "sarvam-105b-conversations";
+  const prosodyOverheadMs = HEAVY_PROSODY_TAG_RE.test(originalParts.openTag) ? 550 : 150;
 
   const startedAt = Date.now();
   const passes: AutoFitPass[] = [];
   let currentInner = originalParts.inner;
   let currentMeasuredMs = initialDurationMs;
+  let bestInner = originalParts.inner;
   let best: {
     text: string;
     audioBuffer: Buffer;
@@ -123,56 +156,88 @@ export async function POST(request: NextRequest) {
   } | null = null;
 
   try {
-    for (let pass = 1; pass <= 2; pass++) {
-      const targetChars = computeTargetChars(currentInner.length, gapMs, currentMeasuredMs, pass === 1 ? 0.88 : 0.82);
-      const rewrite = await rewriteLine({
-        apiKey,
-        model: chatModel,
-        languageCode,
-        innerText: currentInner,
-        targetChars,
-        strictAttempt: pass > 1,
-      });
+    for (let pass = 1; pass <= MAX_PASSES; pass++) {
+      if (pass > 1 && Date.now() - startedAt > TIME_BUDGET_MS) break;
 
-      const wrapped = rewrapOuterTag(originalParts, rewrite.text);
-      const lint = lintExpressiveBeat(wrapped);
-      const safeText = lint.valid ? lint.sanitized : wrapped;
-      const synth = await synthesizeExpressiveBeat({
-        apiKey,
-        text: safeText,
-        languageCode,
-        speaker,
-        pace: 1.0,
-      });
+      const headroom = HEADROOM_BY_PASS[pass - 1] ?? 0.5;
+      const usableGapMs = Math.max(1100, gapMs - prosodyOverheadMs);
+      const usableCurrentMs =
+        currentMeasuredMs > 0 ? Math.max(700, currentMeasuredMs - prosodyOverheadMs) : 0;
 
-      const wav = inspectWavBuffer(synth.audioBuffer);
-      const fit = evaluateWindowFit(wav.durationMs, gapMs);
-      passes.push({
-        pass,
-        text: safeText,
-        chars: rewrite.text.length,
-        targetChars,
-        durationMs: wav.durationMs,
-        deltaMs: fit.marginMs,
-        fits: fit.fits,
-        llmLatencyMs: rewrite.latencyMs,
-        ttsLatencyMs: synth.latencyMs,
-        requestId: synth.requestId ?? null,
-      });
+      const baseChars = computeTargetChars(currentInner.length, usableGapMs, usableCurrentMs, headroom);
+      const targetChars =
+        pass > 1
+          ? Math.max(14, Math.min(baseChars, Math.floor(currentInner.length * 0.74)))
+          : baseChars;
 
-      if (!best || wav.durationMs < best.wav.durationMs) {
-        best = {
+      const currentWords = countWords(currentInner);
+      const scaledWords =
+        usableCurrentMs > usableGapMs
+          ? Math.floor((currentWords / usableCurrentMs) * usableGapMs * headroom)
+          : Math.floor(currentWords * headroom);
+      const targetWords =
+        pass > 1
+          ? Math.max(3, Math.min(scaledWords, Math.floor(currentWords * 0.75)))
+          : Math.max(4, scaledWords);
+
+      try {
+        const rewrite = await rewriteLine({
+          apiKey,
+          model: chatModel,
+          languageCode,
+          innerText: currentInner,
+          targetChars,
+          targetWords,
+          gapMs,
+          currentMeasuredMs,
+          pass,
+        });
+
+        const cleanedInner = pass >= 2 ? stripPauses(rewrite.text) : rewrite.text;
+        const wrapped = rewrapOuterTag(originalParts, cleanedInner);
+        const lint = lintExpressiveBeat(wrapped);
+        const safeText = lint.valid ? lint.sanitized : wrapped;
+        const synth = await synthesizeExpressiveBeat({
+          apiKey,
           text: safeText,
-          audioBuffer: synth.audioBuffer,
-          wav,
-          fit,
+          languageCode,
+          speaker,
+          pace: 1.0,
+        });
+
+        const wav = inspectWavBuffer(synth.audioBuffer);
+        const fit = evaluateWindowFit(wav.durationMs, gapMs);
+        passes.push({
+          pass,
+          text: safeText,
+          chars: cleanedInner.length,
+          targetChars,
+          durationMs: wav.durationMs,
+          deltaMs: fit.marginMs,
+          fits: fit.fits,
+          llmLatencyMs: rewrite.latencyMs,
+          ttsLatencyMs: synth.latencyMs,
           requestId: synth.requestId ?? null,
-          warnings: Array.isArray(synth.warnings) ? synth.warnings : [],
-        };
+        });
+
+        if (!best || wav.durationMs < best.wav.durationMs) {
+          best = {
+            text: safeText,
+            audioBuffer: synth.audioBuffer,
+            wav,
+            fit,
+            requestId: synth.requestId ?? null,
+            warnings: Array.isArray(synth.warnings) ? synth.warnings : [],
+          };
+          bestInner = cleanedInner;
+        }
+        if (fit.fits) break;
+        currentInner = bestInner;
+        currentMeasuredMs = best.wav.durationMs;
+      } catch (err) {
+        if (best) break;
+        throw err;
       }
-      if (fit.fits) break;
-      currentInner = rewrite.text;
-      currentMeasuredMs = wav.durationMs;
     }
 
     if (!best) return NextResponse.json({ error: "Auto-fit failed." }, { status: 502 });

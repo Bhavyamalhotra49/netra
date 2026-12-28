@@ -113,10 +113,17 @@ export function MultitrackTimeline({
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-medium text-ink">Timeline</span>
           {autoFitTrace ? (
-            <span className="text-pass font-medium tabular-nums truncate">
-              Fitted {autoFitTrace.beforeMs > 0 ? `${(autoFitTrace.beforeMs / 1000).toFixed(2)}s → ` : ""}
-              {(autoFitTrace.afterMs / 1000).toFixed(2)}s at 1.00×
-            </span>
+            autoFitTrace.afterMs <= gapMs ? (
+              <span className="text-pass font-medium tabular-nums truncate">
+                Fitted {autoFitTrace.beforeMs > 0 ? `${(autoFitTrace.beforeMs / 1000).toFixed(2)}s → ` : ""}
+                {(autoFitTrace.afterMs / 1000).toFixed(2)}s at 1.00×
+              </span>
+            ) : (
+              <span className="text-fail font-medium tabular-nums truncate">
+                Shortened {autoFitTrace.beforeMs > 0 ? `${(autoFitTrace.beforeMs / 1000).toFixed(2)}s → ` : ""}
+                {(autoFitTrace.afterMs / 1000).toFixed(2)}s · still +{((autoFitTrace.afterMs - gapMs) / 1000).toFixed(2)}s over
+              </span>
+            )
           ) : (
             <span className="text-ink-muted tabular-nums">
               Silence window {(gapMs / 1000).toFixed(2)}s · Narration {(adDurationMs / 1000).toFixed(2)}s
