@@ -3,7 +3,7 @@ import { protectGlossary, restoreGlossary } from "../../../audio/broadcastCore.m
 import { evaluateWindowFit, inspectWavBuffer } from "../../../audio/wavClock.mjs";
 import { lintExpressiveBeat } from "../../../compiler/preflightLinter.mjs";
 import { synthesizeExpressiveBeat } from "../../../sarvam/ttsClient.mjs";
-import { INDIC_LANGUAGES, rewrapOuterTag, splitOuterTag } from "@/lib/sarvam/markup";
+import { INDIC_LANGUAGES, VALID_LANG_SET, rewrapOuterTag, splitOuterTag } from "@/lib/sarvam/markup";
 import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 import type { DubMatrixRow } from "@/types/studio";
 
@@ -11,7 +11,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const DEFAULT_TARGETS = ["hi-IN", "ta-IN", "te-IN", "bn-IN", "mr-IN", "en-IN"];
+const DEFAULT_TARGETS = INDIC_LANGUAGES.map((l) => l.code);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function translateInner(opts: {
@@ -84,6 +84,7 @@ export async function POST(request: NextRequest) {
     targets?: unknown;
     register?: unknown;
     glossary?: unknown;
+    baselineMs?: unknown;
   };
   try {
     body = await request.json();
@@ -104,9 +105,12 @@ export async function POST(request: NextRequest) {
     : typeof body.glossary === "string"
       ? body.glossary
       : "";
-  const targets = (
-    Array.isArray(body.targets) && body.targets.length > 0 ? body.targets.map(String) : DEFAULT_TARGETS
-  ).slice(0, 6);
+  const rawTargets =
+    Array.isArray(body.targets) && body.targets.length > 0 ? body.targets.map(String) : DEFAULT_TARGETS;
+  const targets = Array.from(new Set(rawTargets.filter((code) => VALID_LANG_SET.has(code)))).slice(0, 11);
+  if (targets.length === 0) {
+    return NextResponse.json({ error: "No valid target languages provided." }, { status: 400 });
+  }
 
   const translateModel = process.env.SARVAM_TRANSLATE_MODEL || "mayura:v1";
   const { protectedText, map } = protectGlossary(parts.inner, glossaryInput);
@@ -186,8 +190,9 @@ export async function POST(request: NextRequest) {
 
   await Promise.all([worker(), worker()]);
 
-  // Compute empirical cross-script expansion % relative to source language
-  const baseline = results.find((r) => r.languageCode === sourceLang && r.durationMs > 0)?.durationMs ?? 0;
+  const providedBaseline = Number(body.baselineMs) > 0 ? Number(body.baselineMs) : 0;
+  const baseline =
+    results.find((r) => r.languageCode === sourceLang && r.durationMs > 0)?.durationMs ?? providedBaseline;
   for (const row of results) {
     if (baseline > 0 && row.durationMs > 0) {
       row.expansionPct = Number((((row.durationMs - baseline) / baseline) * 100).toFixed(1));

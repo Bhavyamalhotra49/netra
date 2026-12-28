@@ -1,33 +1,42 @@
 "use client";
 
-import { Check, Download, Loader2, Play, Sparkles, Square } from "lucide-react";
+import { Check, Download, Loader2, Play, RotateCcw, Sparkles, Square } from "lucide-react";
 import type { DubMatrixRow, TranslationRegister } from "@/types/studio";
 
 interface DubMatrixPanelProps {
   gapMs: number;
   rows: DubMatrixRow[];
   register: TranslationRegister;
+  dubScope: "core6" | "all11";
+  compileProgress: string;
   glossaryCount: number;
   isCompiling: boolean;
   fittingLang: string | null;
+  retryingLang: string | null;
   playingLang: string | null;
   hasApiKey: boolean;
   onChangeRegister: (r: TranslationRegister) => void;
+  onChangeDubScope: (s: "core6" | "all11") => void;
   onCompileMatrix: () => void;
   onPlayRow: (row: DubMatrixRow) => void;
+  onRetryRow: (lang: string) => void;
   onAutoFitRow: (row: DubMatrixRow) => void;
   onAutoFitAllColliding: () => void;
   onExportPack: () => void;
 }
 
 export function DubMatrixPanel({
-  gapMs, rows, register, glossaryCount, isCompiling, fittingLang, playingLang, hasApiKey,
-  onChangeRegister, onCompileMatrix, onPlayRow, onAutoFitRow, onAutoFitAllColliding, onExportPack,
+  gapMs, rows, register, dubScope, compileProgress, glossaryCount,
+  isCompiling, fittingLang, retryingLang, playingLang, hasApiKey,
+  onChangeRegister, onChangeDubScope, onCompileMatrix, onPlayRow,
+  onRetryRow, onAutoFitRow, onAutoFitAllColliding, onExportPack,
 }: DubMatrixPanelProps) {
   const colliding = rows.filter((r) => !r.error && !r.fits);
   const passing = rows.filter((r) => !r.error && r.fits);
   const maxMs = Math.max(gapMs * 1.35, ...rows.map((r) => r.durationMs), 6000);
   const gapPct = Math.min(92, (gapMs / maxMs) * 100);
+  const targetCount = dubScope === "all11" ? 11 : 6;
+  const busy = isCompiling || Boolean(fittingLang) || Boolean(retryingLang);
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-canvas overflow-hidden">
@@ -43,6 +52,15 @@ export function DubMatrixPanel({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex bg-well rounded-full p-0.5 text-[12px] font-medium">
+            <button type="button" disabled={isCompiling} onClick={() => onChangeDubScope("core6")} className={`px-3 py-1 rounded-full cursor-pointer disabled:opacity-50 ${dubScope === "core6" ? "bg-panel text-ink shadow-xs" : "text-ink-muted hover:text-ink"}`}>
+              Core 6
+            </button>
+            <button type="button" disabled={isCompiling} onClick={() => onChangeDubScope("all11")} className={`px-3 py-1 rounded-full cursor-pointer disabled:opacity-50 ${dubScope === "all11" ? "bg-panel text-ink shadow-xs" : "text-ink-muted hover:text-ink"}`}>
+              All 11
+            </button>
+          </div>
+
+          <div className="inline-flex bg-well rounded-full p-0.5 text-[12px] font-medium">
             <button type="button" onClick={() => onChangeRegister("formal")} className={`px-3 py-1 rounded-full cursor-pointer ${register === "formal" ? "bg-panel text-ink shadow-xs" : "text-ink-muted hover:text-ink"}`}>
               Formal
             </button>
@@ -53,18 +71,20 @@ export function DubMatrixPanel({
 
           <button
             type="button"
-            disabled={!hasApiKey || isCompiling || Boolean(fittingLang)}
+            disabled={!hasApiKey || busy}
             onClick={onCompileMatrix}
             className="btn-detent px-4 py-1.5 rounded-full bg-ink text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer"
           >
             {isCompiling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            {isCompiling ? "Compiling 6 Languages..." : rows.length ? "Re-Compile" : "Compile 6 Languages"}
+            {isCompiling
+              ? compileProgress ? `Compiling ${compileProgress}...` : `Compiling ${targetCount}...`
+              : rows.length ? `Re-Compile (${targetCount})` : `Compile ${targetCount} Languages`}
           </button>
 
           {colliding.length > 0 && (
             <button
               type="button"
-              disabled={!hasApiKey || Boolean(fittingLang) || isCompiling}
+              disabled={!hasApiKey || busy}
               onClick={onAutoFitAllColliding}
               className="btn-detent px-3.5 py-1.5 rounded-full bg-tally text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer"
             >
@@ -83,9 +103,11 @@ export function DubMatrixPanel({
 
       {rows.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-10 text-center gap-3">
-          <p className="text-[15px] font-semibold text-ink">Audit all 6 Indian languages against one silence gap</p>
+          <p className="text-[15px] font-semibold text-ink">
+            Audit {targetCount === 11 ? "all 11" : "6"} Indian languages against one silence gap
+          </p>
           <p className="max-w-md text-[13.5px] text-ink-muted leading-relaxed">
-            Click <span className="font-medium text-ink">Compile 6 Languages</span> to translate your current beat in broadcast-formal register, measure exact WAV durations, and auto-fit only the languages that overflow.
+            Click <span className="font-medium text-ink">Compile {targetCount} Languages</span> to stream Hindi, Tamil, Telugu, Bengali, Marathi, Kannada, Malayalam, Gujarati, Punjabi, Odia, and English two at a time—then auto-fit only the ones that overflow.
           </p>
         </div>
       ) : (
@@ -93,6 +115,7 @@ export function DubMatrixPanel({
           {rows.map((row) => {
             const widthPct = row.durationMs > 0 ? Math.min(100, (row.durationMs / maxMs) * 100) : 0;
             const isFittingThis = fittingLang === row.languageCode;
+            const isRetryingThis = retryingLang === row.languageCode;
             const isPlayingThis = playingLang === row.languageCode;
             const cleanText = row.text.replace(/<\/?[a-z]+>/gi, "").trim();
 
@@ -144,7 +167,15 @@ export function DubMatrixPanel({
 
                 <div className="flex items-center justify-end gap-2">
                   {row.error ? (
-                    <span className="text-[11.5px] text-fail font-medium">Retry</span>
+                    <button
+                      type="button"
+                      disabled={!hasApiKey || busy}
+                      onClick={() => onRetryRow(row.languageCode)}
+                      className="btn-detent px-2.5 py-1 text-[11.5px] font-medium rounded-full bg-well hover:bg-line text-ink disabled:opacity-45 cursor-pointer inline-flex items-center gap-1"
+                    >
+                      {isRetryingThis ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+                      Retry
+                    </button>
                   ) : row.fits ? (
                     <span className="inline-flex items-center gap-1 text-[12px] font-medium text-pass bg-pass/10 px-2.5 py-1 rounded-full tabular-nums">
                       <Check className="w-3.5 h-3.5" /> +{(row.deltaMs / 1000).toFixed(2)}s
@@ -156,7 +187,7 @@ export function DubMatrixPanel({
                       </span>
                       <button
                         type="button"
-                        disabled={Boolean(fittingLang)}
+                        disabled={busy}
                         onClick={() => onAutoFitRow(row)}
                         className="btn-detent px-2.5 py-1 text-[11.5px] font-medium rounded-full bg-tally text-white hover:brightness-105 disabled:opacity-45 cursor-pointer inline-flex items-center gap-1"
                       >

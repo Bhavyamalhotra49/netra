@@ -307,7 +307,7 @@ export function LandingShowcase() {
               Audio description that never talks over the actor.
             </h1>
             <p className="text-[16px] text-ink-muted leading-relaxed mt-4 max-w-[590px]">
-              Indian cinema and OTT platforms face mandatory accessibility deadlines. NETRA locks expressive narration into exact dialogue silence gaps at natural 1.00× speed—across six Indian languages, without uploading unreleased films to the cloud.
+              Indian cinema and OTT platforms face mandatory accessibility deadlines. NETRA locks expressive narration into exact dialogue silence gaps at natural 1.00× speed—across 11 Indian languages, without uploading unreleased films to the cloud.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 mt-6">
@@ -321,7 +321,7 @@ export function LandingShowcase() {
                 href="/studio?tab=dubs"
                 className="btn-detent px-5 py-2.5 rounded-full bg-panel border border-line-strong text-ink font-medium text-[14px] hover:border-ink/40"
               >
-                Compare 6 Indian Languages
+                Compare 11 Indian Languages
               </Link>
             </div>
           </div>

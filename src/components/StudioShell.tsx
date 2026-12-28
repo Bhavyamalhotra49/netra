@@ -31,7 +31,7 @@ import { TelemetryLabPanel } from "@/components/TelemetryLabPanel";
 import { buildComplianceReceipt, buildReelSrt, buildSrt, buildVtt, downloadTextFile } from "@/lib/export";
 import { FEATURE_REEL_CUES } from "@/lib/featureReel";
 import { buildSarvamBenchmarkJson, openDirectorQcCertificate } from "@/lib/qcReport";
-import { VALID_LANG_SET, type IndicLangCode } from "@/lib/sarvam/markup";
+import { INDIC_LANGUAGES, VALID_LANG_SET, type IndicLangCode } from "@/lib/sarvam/markup";
 import { sanitizeErrorMessage } from "@/lib/sarvam/safeError";
 import { SCENE_CUES } from "@/lib/scenes";
 import { downloadBlob, extractAudioWavFromMedia, renderMixdownWav } from "@/lib/wavMixdown";
@@ -131,6 +131,9 @@ export function StudioShell() {
 
   const [dubRows, setDubRows] = useState<DubMatrixRow[]>([]);
   const [isCompilingDubs, setIsCompilingDubs] = useState(false);
+  const [dubScope, setDubScope] = useState<"core6" | "all11">("all11");
+  const [dubProgress, setDubProgress] = useState("");
+  const [retryingDubLang, setRetryingDubLang] = useState<string | null>(null);
   const [fittingDubLang, setFittingDubLang] = useState<string | null>(null);
   const [playingDubLang, setPlayingDubLang] = useState<string | null>(null);
 
@@ -646,20 +649,127 @@ export function StudioShell() {
     finally { setIsAnalyzingClip(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
   };
 
+  const withDubExpansion = (rows: DubMatrixRow[], sourceLang: string): DubMatrixRow[] => {
+    const baseline = rows.find((r) => r.languageCode === sourceLang && r.durationMs > 0)?.durationMs ?? 0;
+    return rows.map((r) => ({
+      ...r,
+      expansionPct:
+        baseline > 0 && r.durationMs > 0
+          ? Number((((r.durationMs - baseline) / baseline) * 100).toFixed(1))
+          : null,
+    }));
+  };
+
   const handleCompileDubMatrix = async () => {
-    resetPlayback(); setIsCompilingDubs(true); setIsError(false); setStatusMessage("Compiling 6 Indian languages...");
+    resetPlayback();
+    const core6 = ["hi-IN", "ta-IN", "te-IN", "bn-IN", "mr-IN", "en-IN"];
+    const baseList = dubScope === "core6" ? core6 : INDIC_LANGUAGES.map((l) => l.code);
+    const orderedTargets = Array.from(new Set([languageCode, ...baseList])).slice(0, dubScope === "core6" ? 6 : 11);
+    const glossary = parseGlossaryTerms(glossaryText);
+    const startedAt = Date.now();
+
+    setIsCompilingDubs(true);
+    setIsError(false);
+    setDubRows([]);
+    let accumulated: DubMatrixRow[] = [];
+    let baselineMs = 0;
+
     try {
+      for (let i = 0; i < orderedTargets.length; i += 2) {
+        const chunk = orderedTargets.slice(i, i + 2);
+        const doneCount = Math.min(orderedTargets.length, i + chunk.length);
+        setDubProgress(`${doneCount}/${orderedTargets.length}`);
+        setStatusMessage(`Compiling ${chunk.join(", ")} (${doneCount}/${orderedTargets.length})...`);
+
+        try {
+          const res = await fetch("/api/dub-matrix", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: adText,
+              sourceLanguageCode: languageCode,
+              gapMs,
+              register,
+              glossary,
+              targets: chunk,
+              baselineMs,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Batch failed.");
+          const batchRows = ((data.rows || []) as DubMatrixRow[]).map((r) =>
+            r.error ? { ...r, error: sanitizeErrorMessage(r.error) } : r
+          );
+          accumulated = [...accumulated, ...batchRows];
+        } catch (err) {
+          const msg = sanitizeErrorMessage(err, "Batch failed.");
+          for (const lang of chunk) {
+            accumulated = [
+              ...accumulated,
+              {
+                languageCode: lang,
+                label: INDIC_LANGUAGES.find((l) => l.code === lang)?.label ?? lang,
+                speaker: lang === "en-IN" ? "simran_en_customer" : "ratan_hi_latenight_warm",
+                text: "",
+                durationMs: 0,
+                deltaMs: 0,
+                fits: false,
+                latencyMs: 0,
+                requestId: null,
+                audioBase64: "",
+                error: msg,
+              },
+            ];
+          }
+        }
+
+        const foundBase = accumulated.find((r) => r.languageCode === languageCode && r.durationMs > 0)?.durationMs ?? 0;
+        if (foundBase > 0) baselineMs = foundBase;
+        setDubRows(withDubExpansion(accumulated, languageCode));
+
+        if (i + 2 < orderedTargets.length) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+
+      const okCount = accumulated.filter((r) => !r.error).length;
+      setStatusMessage(`Compiled ${okCount}/${orderedTargets.length} languages in ${((Date.now() - startedAt) / 1000).toFixed(1)}s.`);
+    } finally {
+      setDubProgress("");
+      setIsCompilingDubs(false);
+    }
+  };
+
+  const handleRetryDubRow = async (lang: string) => {
+    setRetryingDubLang(lang);
+    setIsError(false);
+    try {
+      const baselineMs = dubRows.find((r) => r.languageCode === languageCode && r.durationMs > 0)?.durationMs ?? 0;
       const res = await fetch("/api/dub-matrix", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: adText, sourceLanguageCode: languageCode, gapMs, register, glossary: parseGlossaryTerms(glossaryText) }),
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: adText,
+          sourceLanguageCode: languageCode,
+          gapMs,
+          register,
+          glossary: parseGlossaryTerms(glossaryText),
+          targets: [lang],
+          baselineMs,
+        }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Dub compilation failed.");
-      const rows = ((data.rows || []) as DubMatrixRow[]).map((r) => (r.error ? { ...r, error: sanitizeErrorMessage(r.error) } : r));
-      setDubRows(rows);
-      setStatusMessage(`Compiled 6 languages in ${(data.totalLatencyMs / 1000).toFixed(1)}s.`);
-    } catch (err) { setIsError(true); setStatusMessage(sanitizeErrorMessage(err, "Dub matrix failed.")); }
-    finally { setIsCompilingDubs(false); }
+      if (!res.ok) throw new Error(data.error || "Retry failed.");
+      const fresh = ((data.rows || []) as DubMatrixRow[])[0];
+      if (!fresh) throw new Error("Empty response.");
+      const clean = fresh.error ? { ...fresh, error: sanitizeErrorMessage(fresh.error) } : fresh;
+      setDubRows((prev) => withDubExpansion(prev.map((r) => (r.languageCode === lang ? clean : r)), languageCode));
+    } catch (err) {
+      setIsError(true);
+      setStatusMessage(sanitizeErrorMessage(err, "Retry failed."));
+    } finally {
+      setRetryingDubLang(null);
+    }
   };
 
   const handlePlayDubRow = async (row: DubMatrixRow) => {
@@ -1053,10 +1163,14 @@ export function StudioShell() {
             />
           ) : workspaceTab === "dubs" ? (
             <DubMatrixPanel
-              gapMs={gapMs} rows={dubRows} register={register} glossaryCount={parseGlossaryTerms(glossaryText).length}
-              isCompiling={isCompilingDubs} fittingLang={fittingDubLang} playingLang={playingDubLang} hasApiKey={hasApiKey}
-              onChangeRegister={setRegister} onCompileMatrix={() => void handleCompileDubMatrix()}
-              onPlayRow={(row) => void handlePlayDubRow(row)} onAutoFitRow={(row) => void handleAutoFitDubRow(row)}
+              gapMs={gapMs} rows={dubRows} register={register} dubScope={dubScope} compileProgress={dubProgress}
+              glossaryCount={parseGlossaryTerms(glossaryText).length}
+              isCompiling={isCompilingDubs} fittingLang={fittingDubLang} retryingLang={retryingDubLang}
+              playingLang={playingDubLang} hasApiKey={hasApiKey}
+              onChangeRegister={setRegister} onChangeDubScope={setDubScope}
+              onCompileMatrix={() => void handleCompileDubMatrix()}
+              onPlayRow={(row) => void handlePlayDubRow(row)} onRetryRow={(lang) => void handleRetryDubRow(lang)}
+              onAutoFitRow={(row) => void handleAutoFitDubRow(row)}
               onAutoFitAllColliding={() => void handleAutoFitAllColliding()}
               onExportPack={() => {
                 downloadTextFile(`netra-${scene.id}-dubs.json`, JSON.stringify({ scene: scene.title, fixedGapMs: gapMs, languages: dubRows.map(({ audioBase64: _a, ...m }) => m) }, null, 2), "application/json");
