@@ -1,15 +1,15 @@
 @import "tailwindcss";
 
 @theme inline {
-  --color-canvas: #f6f5f1;
+  --color-canvas: #f5f3ee;
   --color-panel: #ffffff;
-  --color-well: #efede7;
-  --color-raised: #f9f8f4;
-  --color-line: #e4e1d8;
-  --color-line-strong: #cfcbc0;
+  --color-well: #ece9e1;
+  --color-raised: #faf9f6;
+  --color-line: #dedad0;
+  --color-line-strong: #c8c3b6;
   --color-ink: #161614;
-  --color-ink-muted: #57554e;
-  --color-ink-faint: #8c897f;
+  --color-ink-muted: #55524b;
+  --color-ink-faint: #868278;
   --color-tally: #c85a24;
   --color-pass: #157a4f;
   --color-fail: #c83737;
@@ -23,17 +23,83 @@
 }
 
 html, body {
-  background: var(--color-canvas);
+  background: radial-gradient(circle at 50% 0%, #faf9f5 0%, #f5f3ee 65%);
   color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Tactile Braun / Teenage Engineering hardware button feel */
 .btn-detent {
-  transition: transform 90ms ease, background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  position: relative;
+  box-shadow:
+    0 1px 2px rgba(22, 22, 20, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition:
+    transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 140ms ease,
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    opacity 140ms ease;
+}
+.btn-detent:hover:not(:disabled) {
+  transform: translateY(-0.75px);
+  box-shadow:
+    0 3px 8px rgba(22, 22, 20, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 .btn-detent:active:not(:disabled) {
-  transform: translateY(0.5px);
+  transform: translateY(1px) scale(0.99);
+  box-shadow:
+    0 0 0 rgba(22, 22, 20, 0.05),
+    inset 0 1px 2px rgba(22, 22, 20, 0.14);
+}
+
+/* Elevated studio cards */
+.bg-panel {
+  box-shadow:
+    0 1px 2px rgba(22, 22, 20, 0.04),
+    0 4px 14px -6px rgba(22, 22, 20, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* Spring "stamp-in" for Prism AUTO-APPROVE & status badges */
+.stamp-in {
+  animation: stampIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes stampIn {
+  0% { opacity: 0; transform: translateY(4px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Emerald sweep when Hinglish converts to native Indic script */
+.flash-pass {
+  animation: flashPass 650ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes flashPass {
+  0% { box-shadow: 0 0 0 0 rgba(21, 122, 79, 0.38); background-color: rgba(21, 122, 79, 0.12); }
+  100% { box-shadow: 0 0 0 8px rgba(21, 122, 79, 0); }
+}
+
+/* Smooth staggered entrance */
+.fade-up {
+  animation: fadeUp 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Live cinema stage ambient halo */
+.stage-halo-collision {
+  box-shadow: 0 0 0 1px rgba(200, 55, 55, 0.25), 0 14px 36px -12px rgba(200, 55, 55, 0.24);
+  transition: box-shadow 300ms ease;
+}
+.stage-halo-locked {
+  box-shadow: 0 0 0 1px rgba(21, 122, 79, 0.28), 0 14px 36px -12px rgba(21, 122, 79, 0.22);
+  transition: box-shadow 300ms ease;
 }
 
 .rail-thumb {
@@ -56,15 +122,14 @@ html, body {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.28) 50%, transparent 100%);
+  background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.42) 50%, transparent 100%);
   transform: translateX(-100%);
-  animation: scanSweep 1.3s linear infinite;
+  animation: scanSweep 1.25s linear infinite;
 }
 @keyframes scanSweep {
   to { transform: translateX(100%); }
 }
 
-/* Soft matte tint instead of noisy candy-cane stripes */
 .hatch-collision {
   background: rgba(200, 55, 55, 0.12);
 }
@@ -91,8 +156,12 @@ html, body {
   border-radius: 999px;
   background: #161614;
   border: 2px solid #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  transition: transform 120ms ease;
   cursor: pointer;
+}
+.studio-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
 }
 .studio-slider::-moz-range-thumb {
   width: 14px;
@@ -100,6 +169,6 @@ html, body {
   border-radius: 999px;
   background: #161614;
   border: 2px solid #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
   cursor: pointer;
 }

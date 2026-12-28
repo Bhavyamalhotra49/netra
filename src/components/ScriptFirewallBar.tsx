@@ -114,7 +114,7 @@ export function ScriptFirewallBar({ adText, languageCode, onApplyText }: ScriptF
         </button>
 
         {badge && (
-          <span className={`text-[11px] inline-flex items-center gap-1 truncate ${badge.tone === "pass" ? "text-pass" : badge.tone === "warn" ? "text-tally" : "text-fail"}`}>
+          <span className={`stamp-in flash-pass px-2 py-0.5 rounded-full text-[11px] inline-flex items-center gap-1 truncate ${badge.tone === "pass" ? "text-pass" : badge.tone === "warn" ? "text-tally" : "text-fail"}`}>
             {badge.tone === "pass" && <CheckCircle2 className="w-3 h-3 shrink-0" />}
             {badge.text}
           </span>
@@ -122,7 +122,7 @@ export function ScriptFirewallBar({ adText, languageCode, onApplyText }: ScriptF
       </div>
 
       {prism && (
-        <div className="bg-raised border border-line rounded-[8px] px-2.5 py-2 text-[11px] flex flex-col gap-1.5">
+        <div className="stamp-in bg-raised border border-line-strong/70 rounded-[8px] px-2.5 py-2 text-[11px] flex flex-col gap-1.5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <span className={`font-mono font-semibold ${prism.decision === "AUTO_APPROVE" ? "text-pass" : "text-tally"}`}>
               {prism.decision === "AUTO_APPROVE" ? "AUTO-APPROVE DCP" : "ESCALATE → DIRECTOR"}
