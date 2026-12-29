@@ -301,13 +301,13 @@ export function LandingShowcase() {
         <section className="max-w-[1040px] mx-auto px-6 pt-14 pb-12 sm:pt-18 sm:pb-16">
           <div className="max-w-[680px]">
             <p className="text-[12.5px] font-medium text-tally mb-3">
-              Audio Description Mastering · MIB-2026 · Powered by Sarvam AI
+              For Blind & Low-Vision Audiences · India CBFC 2026 Mandate · 6 Sarvam AI Products
             </p>
             <h1 className="text-[36px] sm:text-[50px] font-semibold tracking-[-0.035em] leading-[1.06] text-ink">
               Audio description that never talks over the actor.
             </h1>
             <p className="text-[16px] text-ink-muted leading-relaxed mt-4 max-w-[590px]">
-              Indian cinema and OTT platforms face mandatory accessibility deadlines. NETRA locks expressive narration into exact dialogue silence gaps at natural 1.00× speed—across 11 Indian languages, without uploading unreleased films to the cloud.
+              Blind moviegoers rely on spoken narration during silent scenes—now required by Indian law for theatrical and OTT releases. When AI narration runs long, it collides with the actors' dialogue. NETRA keeps unreleased films 100% on your laptop, measures the exact silence gap, and rewrites the script to fit at natural 1.00× speed across 11 Indian languages.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 mt-6">
@@ -324,10 +324,16 @@ export function LandingShowcase() {
                 Compare 11 Indian Languages
               </Link>
             </div>
+
+            <div className="fade-up flex flex-wrap items-center gap-x-5 gap-y-2 mt-5 pt-4 border-t border-line/80 text-[12px] font-mono text-ink-muted">
+              <span><strong className="text-ink">0 MB</strong> cloud video upload</span>
+              <span><strong className="text-ink">6</strong> Sarvam AI products · <strong className="text-ink">11/11</strong> languages</span>
+              <span><strong className="text-pass">₹396</strong> TTS vs <strong className="text-ink">₹5.5L</strong> studio booth</span>
+            </div>
           </div>
 
           {/* Real Cinema 3-Step Interactive Proof */}
-          <div className="mt-10 bg-panel border border-line rounded-[14px] p-5 sm:p-7 shadow-[0_12px_36px_rgba(22,22,20,0.06)] flex flex-col gap-5">
+          <div className="fade-up mt-10 bg-panel border border-line rounded-[14px] p-5 sm:p-7 shadow-[0_12px_36px_rgba(22,22,20,0.06)] flex flex-col gap-5">
             {/* 3-Step Mode Switcher */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
